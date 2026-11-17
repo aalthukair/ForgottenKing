@@ -1,0 +1,91 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// <summary>
+/// Framework for draining a dead enemy's element. Stand near a body inside its absorb
+/// window, hold the key, and its element is banked. Collect enough of one element and
+/// its ability unlocks.
+///
+/// Deliberately inert: it counts elements and raises an event on unlock. Nothing grants
+/// a real ability yet - that arrives with the abilities themselves.
+/// </summary>
+public class ElementAbsorber : MonoBehaviour
+{
+    [Header("Absorbing")]
+    public float absorbRange = 3.0f;
+    [Tooltip("Seconds the key must be held to drain a body.")]
+    public float holdTime = 0.8f;
+    public Key absorbKey = Key.E;
+
+    [Header("Unlocks")]
+    [Tooltip("How much of one element must be banked before its ability unlocks.")]
+    public int unlockThreshold = 3;
+
+    [Header("Debug (read-only)")]
+    public float holdProgress;
+    public string nearestBody = "none";
+
+    /// <summary>Raised the first time an element crosses the unlock threshold.</summary>
+    public System.Action<Element> onAbilityUnlocked;
+    /// <summary>Raised on every successful absorb. (element, amount)</summary>
+    public System.Action<Element, int> onAbsorbed;
+
+    readonly Dictionary<Element, int> banked = new Dictionary<Element, int>();
+    readonly HashSet<Element> unlocked = new HashSet<Element>();
+
+    public int AmountOf(Element e) => banked.TryGetValue(e, out int v) ? v : 0;
+    public bool HasUnlocked(Element e) => unlocked.Contains(e);
+    public IReadOnlyDictionary<Element, int> Banked => banked;
+
+    void Update()
+    {
+        var target = FindAbsorbable();
+        nearestBody = target != null ? target.enemyName : "none";
+
+        var kb = Keyboard.current;
+        bool holding = target != null && kb != null && kb[absorbKey].isPressed;
+
+        if (!holding)
+        {
+            holdProgress = 0f;
+            return;
+        }
+
+        holdProgress += Time.deltaTime;
+        if (holdProgress < holdTime) return;
+
+        holdProgress = 0f;
+        var element = target.Absorb(out int value);
+        if (element == Element.None) return;
+
+        banked[element] = AmountOf(element) + value;
+        onAbsorbed?.Invoke(element, value);
+
+        if (banked[element] >= unlockThreshold && unlocked.Add(element))
+            onAbilityUnlocked?.Invoke(element);
+    }
+
+    /// <summary>Nearest corpse still inside its absorb window.</summary>
+    Enemy FindAbsorbable()
+    {
+        Enemy best = null;
+        float bestSqr = absorbRange * absorbRange;
+
+        foreach (var e in Object.FindObjectsByType<Enemy>(FindObjectsSortMode.None))
+        {
+            if (!e.CanAbsorb) continue;
+            float d = (e.transform.position - transform.position).sqrMagnitude;
+            if (d > bestSqr) continue;
+            bestSqr = d;
+            best = e;
+        }
+        return best;
+    }
+
+    void OnDrawGizmosSelected()
+    {
+        Gizmos.color = new Color(0.6f, 0.3f, 1f, 0.6f);
+        Gizmos.DrawWireSphere(transform.position, absorbRange);
+    }
+}
