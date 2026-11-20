@@ -1352,7 +1352,7 @@ MonoBehaviour:
   secondsPerCharge: 1.6
   rechargeSeconds: 5
   rechargeDelay: 1
-  actionRadius: 14
+  actionRadius: 30
   enemyClickRadius: 2.5
   blockMask:
     serializedVersion: 2

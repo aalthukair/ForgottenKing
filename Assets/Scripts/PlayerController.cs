@@ -190,17 +190,16 @@ public class PlayerController : MonoBehaviour
 
         // PhysX default friction (0.6) cancels the velocity we write each FixedUpdate the
         // moment we rest on the floor, so the knight would not move on the ground at all.
-        if (box.sharedMaterial == null)
+        // Always enforce zero friction even if an unconfigured PhysicsMaterial asset was
+        // assigned on the BoxCollider in the Inspector.
+        box.sharedMaterial = new PhysicsMaterial("PlayerFrictionless")
         {
-            box.sharedMaterial = new PhysicsMaterial("PlayerFrictionless")
-            {
-                dynamicFriction = 0f,
-                staticFriction = 0f,
-                bounciness = 0f,
-                frictionCombine = PhysicsMaterialCombine.Minimum,
-                bounceCombine = PhysicsMaterialCombine.Minimum
-            };
-        }
+            dynamicFriction = 0f,
+            staticFriction = 0f,
+            bounciness = 0f,
+            frictionCombine = PhysicsMaterialCombine.Minimum,
+            bounceCombine = PhysicsMaterialCombine.Minimum
+        };
     }
 
     void Update()

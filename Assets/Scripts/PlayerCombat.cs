@@ -190,7 +190,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             amount = dmg,
             sourcePoint = transform.position,
             knockback = attackHitbox != null ? attackHitbox.knockback : 4f,
-            isCritical = true,
+            isCritical = false,
             attacker = gameObject
         });
     }
