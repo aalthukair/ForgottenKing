@@ -171,14 +171,19 @@ public class TimeWarp : MonoBehaviour
         Enemy target = markedEnemy;
         if (target != null && !target.IsDead)
         {
-            // Land directly in front of the target at the same ground level.
-            int inFront = target.Facing;
+            // Prefer landing behind the target at its ground level; if blocked, fall back to in front.
             var targetBox = target.GetComponent<BoxCollider>();
             float playerFeetOffset = box != null ? (transform.position.y - box.bounds.min.y) : 0f;
+            float groundY = targetBox != null ? (targetBox.bounds.min.y + playerFeetOffset) : target.transform.position.y;
 
-            Vector3 dest = target.transform.position + new Vector3(inFront * standOff, 0f, 0f);
-            dest.y = targetBox != null ? (targetBox.bounds.min.y + playerFeetOffset) : target.transform.position.y;
-            dest.z = transform.position.z;
+            int behind = -target.Facing;
+            int inFront = target.Facing;
+            Vector3 behindDest = new Vector3(target.transform.position.x + behind * standOff, groundY, transform.position.z);
+            Vector3 frontDest = new Vector3(target.transform.position.x + inFront * standOff, groundY, transform.position.z);
+
+            bool canLandBehind = IsDestinationClear(behindDest);
+            int side = canLandBehind ? behind : inFront;
+            Vector3 dest = canLandBehind ? behindDest : frontDest;
 
             Vector3 from = transform.position;
             TimeWarpFX.OnBlink(from, dest);
@@ -194,7 +199,7 @@ public class TimeWarp : MonoBehaviour
                 yield return null;
             }
 
-            if (controller != null) controller.SetFacing(-inFront);   // turn to face the target
+            if (controller != null) controller.SetFacing(-side);   // turn to face the target
             target.SetMarked(false);
 
             if (target.IsAttacking)
@@ -298,6 +303,14 @@ public class TimeWarp : MonoBehaviour
         e.SetMarked(true);
         markedCount = 1;
         if (audioFX != null) audioFX.PlayWarpMark();
+    }
+
+    bool IsDestinationClear(Vector3 candidate)
+    {
+        Vector3 half = box != null ? Vector3.Scale(box.size, transform.lossyScale) * 0.5f : Vector3.one * 0.5f;
+        half = new Vector3(Mathf.Abs(half.x), Mathf.Abs(half.y), Mathf.Abs(half.z)) * 0.95f;
+        Vector3 offset = box != null ? Vector3.Scale(box.center, transform.lossyScale) : Vector3.zero;
+        return !Physics.CheckBox(candidate + offset, half, Quaternion.identity, blockMask, QueryTriggerInteraction.Ignore);
     }
 
     void OnDrawGizmosSelected()
