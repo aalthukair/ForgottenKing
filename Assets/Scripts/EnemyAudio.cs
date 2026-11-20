@@ -6,7 +6,7 @@ using UnityEngine;
 /// exertion grunts, weapon connect impacts, taking hits, death cry & collapse, corpse ash
 /// decay during the absorb window, and corpse vaporization/dispersal.
 ///
-/// Auto-populates any unassigned AudioClip slots via ProceduralSFX at runtime.
+/// Any AudioClip slot left empty (None) in the Inspector will simply stay silent.
 /// </summary>
 [RequireComponent(typeof(Enemy))]
 [DisallowMultipleComponent]
@@ -36,6 +36,8 @@ public class EnemyAudio : MonoBehaviour
     [Range(0f, 0.2f)] public float pitchJitter = 0.07f;
 
     Enemy enemy;
+    EnemyAI enemyAI;
+    Animator anim;
     Rigidbody rb;
 
     AudioSource oneShotSource;
@@ -44,15 +46,16 @@ public class EnemyAudio : MonoBehaviour
     AudioSource markedLoopSource;
     AudioSource decayLoopSource;
 
-    float stepTimer;
+    int lastStepHalf = -1;
     int lastStepIdx = -1;
 
     void Awake()
     {
         enemy = GetComponent<Enemy>();
+        enemyAI = GetComponent<EnemyAI>();
+        anim = GetComponentInChildren<Animator>();
         rb = GetComponent<Rigidbody>();
 
-        EnsureClips();
         BuildSources();
     }
 
@@ -66,26 +69,6 @@ public class EnemyAudio : MonoBehaviour
     {
         if (enemy != null && enemy.attackHitbox != null)
             enemy.attackHitbox.onHit -= OnWeaponHit;
-    }
-
-    void EnsureClips()
-    {
-        if (footstepClips == null || footstepClips.Length == 0 || footstepClips[0] == null)
-        {
-            footstepClips = new[]
-            {
-                ProceduralSFX.CreateClip("Enemy_Footstep_1", ProceduralSFX.EnemyFootstep(0)),
-                ProceduralSFX.CreateClip("Enemy_Footstep_2", ProceduralSFX.EnemyFootstep(1))
-            };
-        }
-        if (markedLoopClip == null)   markedLoopClip   = ProceduralSFX.CreateClip("Enemy_Marked_Loop", ProceduralSFX.EnemyMarkedLoop());
-        if (attack1SwingClip == null) attack1SwingClip = ProceduralSFX.CreateClip("Enemy_Attack1_Swing", ProceduralSFX.EnemyAttackSwing(0));
-        if (attack2SwingClip == null) attack2SwingClip = ProceduralSFX.CreateClip("Enemy_Attack2_Swing", ProceduralSFX.EnemyAttackSwing(1));
-        if (weaponHitClip == null)    weaponHitClip    = ProceduralSFX.CreateClip("Enemy_Weapon_Hit", ProceduralSFX.EnemyWeaponHit());
-        if (takeHitClip == null)      takeHitClip      = ProceduralSFX.CreateClip("Enemy_TakeHit", ProceduralSFX.EnemyTakeHit());
-        if (deathClip == null)        deathClip        = ProceduralSFX.CreateClip("Enemy_Death", ProceduralSFX.EnemyDeath());
-        if (ashDecayLoopClip == null) ashDecayLoopClip = ProceduralSFX.CreateClip("Enemy_AshDecay_Loop", ProceduralSFX.EnemyAshDecayLoop());
-        if (vaporizeClip == null)     vaporizeClip     = ProceduralSFX.CreateClip("Enemy_Vaporize", ProceduralSFX.EnemyVaporize());
     }
 
     void BuildSources()
@@ -136,24 +119,32 @@ public class EnemyAudio : MonoBehaviour
 
     void TickFootsteps()
     {
-        if (enemy.IsDead || enemy.IsStunned || rb == null)
+        if (enemy.IsDead || enemy.IsStunned || enemy.IsAttacking || rb == null || anim == null)
         {
-            stepTimer = 0.05f;
+            lastStepHalf = -1;
             return;
         }
 
-        float vx = Mathf.Abs(rb.linearVelocity.x);
-        if (vx < 0.75f)
+        bool grounded = enemyAI == null || enemyAI.IsGrounded;
+        if (!grounded || Mathf.Abs(rb.linearVelocity.x) < 0.5f)
         {
-            stepTimer = 0.05f;
+            lastStepHalf = -1;
             return;
         }
 
-        float speedRatio = Mathf.Clamp(vx / 6f, 0.6f, 1.5f);
-        stepTimer -= Time.deltaTime * speedRatio;
-        if (stepTimer <= 0f)
+        var st = anim.GetCurrentAnimatorStateInfo(0);
+        if (!st.IsName("Run"))
         {
-            stepTimer = stepInterval;
+            lastStepHalf = -1;
+            return;
+        }
+
+        // Sync footsteps to the two strides of the Run clip (0.8s loop: strides at ~0.10 and ~0.60 phase).
+        float phase = Mathf.Repeat(st.normalizedTime, 1f);
+        int stepHalf = (phase >= 0.10f && phase < 0.60f) ? 0 : 1;
+        if (stepHalf != lastStepHalf)
+        {
+            lastStepHalf = stepHalf;
             PlayFootstep();
         }
     }
@@ -162,7 +153,7 @@ public class EnemyAudio : MonoBehaviour
     {
         if (markedLoopSource == null) return;
 
-        bool active = !enemy.IsDead && enemy.marked;
+        bool active = !enemy.IsDead && markedLoopClip != null && enemy.marked;
         if (active)
         {
             if (!markedLoopSource.isPlaying)
@@ -183,7 +174,7 @@ public class EnemyAudio : MonoBehaviour
     {
         if (decayLoopSource == null) return;
 
-        bool decaying = enemy.CanAbsorb;
+        bool decaying = ashDecayLoopClip != null && enemy.CanAbsorb;
         if (decaying)
         {
             if (!decayLoopSource.isPlaying)
@@ -265,129 +256,4 @@ public class EnemyAudio : MonoBehaviour
     }
 
     void OnWeaponHit(IDamageable victim, bool wasCritical) => PlayWeaponHit();
-
-#if UNITY_EDITOR
-    void Reset() => EditorAssignClips();
-    void OnValidate() => EditorAssignClips();
-
-    public bool EditorAssignClips()
-    {
-        bool changed = false;
-        changed |= LoadArray(ref footstepClips, new[]
-        {
-            "Assets/Audio/Enemy/Enemy_Footstep_1.wav",
-            "Assets/Audio/Enemy/Enemy_Footstep_2.wav"
-        });
-        changed |= LoadClip(ref markedLoopClip,   "Assets/Audio/Enemy/Enemy_Marked_Loop.wav");
-        changed |= LoadClip(ref attack1SwingClip, "Assets/Audio/Enemy/Enemy_Attack1_Swing.wav");
-        changed |= LoadClip(ref attack2SwingClip, "Assets/Audio/Enemy/Enemy_Attack2_Swing.wav");
-        changed |= LoadClip(ref weaponHitClip,    "Assets/Audio/Enemy/Enemy_Weapon_Hit.wav");
-        changed |= LoadClip(ref takeHitClip,      "Assets/Audio/Enemy/Enemy_TakeHit.wav");
-        changed |= LoadClip(ref deathClip,        "Assets/Audio/Enemy/Enemy_Death.wav");
-        changed |= LoadClip(ref ashDecayLoopClip, "Assets/Audio/Enemy/Enemy_AshDecay_Loop.wav");
-        changed |= LoadClip(ref vaporizeClip,     "Assets/Audio/Enemy/Enemy_Vaporize.wav");
-        return changed;
-    }
-
-    static bool LoadClip(ref AudioClip slot, string path)
-    {
-        if (slot != null) return false;
-        var loaded = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(path);
-        if (loaded == null) return false;
-        slot = loaded;
-        return true;
-    }
-
-    static bool LoadArray(ref AudioClip[] arr, string[] paths)
-    {
-        bool needsLoad = arr == null || arr.Length != paths.Length;
-        if (!needsLoad)
-        {
-            for (int i = 0; i < arr.Length; i++)
-                if (arr[i] == null) { needsLoad = true; break; }
-        }
-        if (!needsLoad) return false;
-
-        var result = new AudioClip[paths.Length];
-        bool anyLoaded = false;
-        for (int i = 0; i < paths.Length; i++)
-        {
-            result[i] = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(paths[i]);
-            if (result[i] != null) anyLoaded = true;
-        }
-        if (!anyLoaded) return false;
-        arr = result;
-        return true;
-    }
-
-    [UnityEditor.InitializeOnLoadMethod]
-    static void AutoAttachInEditor()
-    {
-        UnityEditor.EditorApplication.delayCall += () =>
-        {
-            if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) return;
-
-            // 1. Ensure Enemy.prefab has AudioSource + EnemyAudio with all clips assigned
-            const string prefabPath = "Assets/Sprites/Martial Hero/Enemy.prefab";
-            var prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
-            if (prefab != null)
-            {
-                bool prefabChanged = false;
-                if (prefab.GetComponent<AudioSource>() == null)
-                {
-                    var src = prefab.AddComponent<AudioSource>();
-                    src.playOnAwake = false;
-                    src.spatialBlend = 0.6f;
-                    prefabChanged = true;
-                }
-                var ea = prefab.GetComponent<EnemyAudio>();
-                if (ea == null)
-                {
-                    ea = prefab.AddComponent<EnemyAudio>();
-                    prefabChanged = true;
-                }
-                if (ea.EditorAssignClips())
-                    prefabChanged = true;
-
-                if (prefabChanged)
-                {
-                    UnityEditor.EditorUtility.SetDirty(prefab);
-                    UnityEditor.PrefabUtility.SavePrefabAsset(prefab);
-                }
-            }
-
-            // 2. Ensure all Enemy instances in the currently open scene also have AudioSource + EnemyAudio
-            var enemies = FindObjectsByType<Enemy>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            bool sceneDirty = false;
-            foreach (var e in enemies)
-            {
-                if (e == null) continue;
-                var go = e.gameObject;
-                if (go.GetComponent<AudioSource>() == null)
-                {
-                    var src = go.AddComponent<AudioSource>();
-                    src.playOnAwake = false;
-                    src.spatialBlend = 0.6f;
-                    sceneDirty = true;
-                }
-                var ea = go.GetComponent<EnemyAudio>();
-                if (ea == null)
-                {
-                    ea = go.AddComponent<EnemyAudio>();
-                    sceneDirty = true;
-                }
-                if (ea.EditorAssignClips())
-                {
-                    UnityEditor.EditorUtility.SetDirty(ea);
-                    sceneDirty = true;
-                }
-            }
-            if (sceneDirty)
-            {
-                UnityEditor.SceneManagement.EditorSceneManager.MarkAllScenesDirty();
-                UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
-            }
-        };
-    }
-#endif
 }

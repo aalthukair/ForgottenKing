@@ -24,6 +24,12 @@ public class SpriteFlash : MonoBehaviour
     [Range(0f, 1f)] public float markMinAlpha = 0.25f;
     [Range(0f, 1f)] public float markMaxAlpha = 0.75f;
 
+    [Header("Attack Pulse")]
+    [Tooltip("Red telegraph pulse colour when an enemy starts an attack.")]
+    public Color attackPulseColor = new Color(1f, 0.08f, 0.08f, 1f);
+    [Tooltip("Seconds the attack startup pulse lasts.")]
+    public float attackPulseDuration = 0.42f;
+
     [Header("Death")]
     [Tooltip("Colour a corpse drains toward before it crumbles.")]
     public Color dustColor = new Color(0.62f, 0.58f, 0.52f, 1f);
@@ -32,6 +38,10 @@ public class SpriteFlash : MonoBehaviour
     Material flashMat;
     Material original;
     float flashTimer;
+    float attackPulseTimer;
+    float attackPulseTotalDuration;
+    Color activeAttackPulseColor;
+    bool holdSolidRedAttack;
     bool marked;
 
     static readonly int P_Color = Shader.PropertyToID("_FlashColor");
@@ -63,11 +73,37 @@ public class SpriteFlash : MonoBehaviour
         sr.sharedMaterial = flashMat;
     }
 
+    /// <summary>Red pulse telegraph when an enemy starts an attack.</summary>
+    public void PulseAttackStart() => PulseAttackStart(attackPulseColor, attackPulseDuration, false);
+
+    public void PulseAttackStart(Color color, float duration, bool holdSolidRed = false)
+    {
+        if (flashMat == null || duration <= 0f) return;
+        activeAttackPulseColor = color;
+        attackPulseTotalDuration = duration;
+        attackPulseTimer = duration;
+        holdSolidRedAttack = holdSolidRed;
+        if (flashTimer <= 0f)
+        {
+            flashMat.SetColor(P_Color, color);
+            flashMat.SetFloat(P_Blend, 0f);
+            sr.sharedMaterial = flashMat;
+        }
+    }
+
+    public void CancelAttackPulse()
+    {
+        if (attackPulseTimer <= 0f) return;
+        attackPulseTimer = 0f;
+        holdSolidRedAttack = false;
+        if (flashTimer <= 0f && !marked) Restore();
+    }
+
     /// <summary>Burning pulse while an enemy carries a time-warp mark.</summary>
     public void SetMarked(bool on)
     {
         marked = on;
-        if (!on && flashTimer <= 0f) Restore();
+        if (!on && flashTimer <= 0f && attackPulseTimer <= 0f) Restore();
     }
 
     /// <summary>
@@ -79,6 +115,7 @@ public class SpriteFlash : MonoBehaviour
     {
         if (flashMat == null) return;
         marked = false;
+        attackPulseTimer = 0f;
         progress = Mathf.Clamp01(progress);
 
         // First 60% drains the colour; the last 40% fades it away.
@@ -98,6 +135,30 @@ public class SpriteFlash : MonoBehaviour
         {
             flashTimer -= Time.unscaledDeltaTime;
             if (flashTimer > 0f) return;
+            if (attackPulseTimer <= 0f && !marked) { Restore(); return; }
+        }
+
+        if (attackPulseTimer > 0f)
+        {
+            attackPulseTimer -= Time.deltaTime;
+            if (attackPulseTimer > 0f && flashMat != null)
+            {
+                float progress = 1f - Mathf.Clamp01(attackPulseTimer / Mathf.Max(attackPulseTotalDuration, 0.001f));
+                // Vivid double-beat crimson flash that stays bright red (never white or dark black)
+                float beat = Mathf.Abs(Mathf.Cos(progress * Mathf.PI * 1.5f));
+                Color brightRed = new Color(1f, 0.18f, 0.18f, 1f);
+                var c = Color.Lerp(activeAttackPulseColor, brightRed, beat * 0.55f);
+                c.a = 1f;
+                float texBlend = holdSolidRedAttack
+                    ? 0f
+                    : (progress < 0.45f ? 0f : Mathf.Lerp(0.12f, 0.35f, (progress - 0.45f) / 0.55f));
+                flashMat.SetColor(P_Color, c);
+                flashMat.SetFloat(P_Blend, texBlend);
+                if (sr.sharedMaterial != flashMat) sr.sharedMaterial = flashMat;
+                return;
+            }
+            attackPulseTimer = 0f;
+            holdSolidRedAttack = false;
             if (!marked) { Restore(); return; }
         }
 
@@ -105,9 +166,9 @@ public class SpriteFlash : MonoBehaviour
 
         // Marked: keep the sprite readable but wash it in a pulsing ember colour.
         float t = (Mathf.Sin(Time.unscaledTime * markPulseSpeed * Mathf.PI * 2f) + 1f) * 0.5f;
-        var c = markColor;
-        c.a = Mathf.Lerp(markMinAlpha, markMaxAlpha, t);
-        flashMat.SetColor(P_Color, c);
+        var c2 = markColor;
+        c2.a = Mathf.Lerp(markMinAlpha, markMaxAlpha, t);
+        flashMat.SetColor(P_Color, c2);
         flashMat.SetFloat(P_Blend, 1f);     // keep texture detail, tinted
         if (sr.sharedMaterial != flashMat) sr.sharedMaterial = flashMat;
     }

@@ -5,8 +5,9 @@ using UnityEngine.InputSystem;
 
 /// <summary>
 /// The shadow's time warp. Hold right mouse to drain a charge and slow the world; while
-/// slowed, left click an enemy inside the radius to mark it, so when time resumes you
-/// teleport behind that enemy and land a critical strike.
+/// slowed, hovering an enemy inside the radius highlights it, and pressing left click
+/// immediately teleports behind that enemy and lands a strike without needing to release
+/// right click.
 ///
 /// Charges are a pool rather than discrete uses: holding drains the pool continuously, so
 /// three charges means three charges WORTH of slowed time and you can hold straight
@@ -66,6 +67,7 @@ public class TimeWarp : MonoBehaviour
     float rechargeDelayTimer;
 
     Enemy markedEnemy;
+    bool requireRightClickRelease;
 
     /// <summary>0..1 fill of charge slot <paramref name="index"/>, for the UI.</summary>
     public float ChargeFill(int index)
@@ -74,6 +76,7 @@ public class TimeWarp : MonoBehaviour
         return Mathf.Clamp01(c);
     }
     public bool IsSlowing => slowing;
+    public bool IsExecuting => executing;
     public float ActionRadius => actionRadius;
 
     /// <summary>Restore time-warp charge when the player kills an enemy.</summary>
@@ -93,14 +96,29 @@ public class TimeWarp : MonoBehaviour
         charge = maxCharges;
     }
 
+    void OnDisable()
+    {
+        if (markedEnemy != null)
+        {
+            markedEnemy.SetMarked(false);
+            markedEnemy = null;
+        }
+        markedCount = 0;
+        if (box != null) box.enabled = true;
+        var combat = GetComponent<PlayerCombat>();
+        if (combat != null) combat.SetTeleportSuppressed(false);
+    }
+
     void Update()
     {
         var mouse = Mouse.current;
         bool held = debugHoldWarp || (mouse != null && mouse.rightButton.isPressed);
-        bool wantSlow = held && charge > 0f && !IsPlayerDead();
+        if (!held) requireRightClickRelease = false;
+
+        bool wantSlow = held && !requireRightClickRelease && !executing && charge > 0f && !IsPlayerDead();
 
         if (wantSlow && !slowing) EnterSlow();
-        else if (!wantSlow && slowing) ExitSlow();
+        else if (!wantSlow && slowing) ExitSlow(false);
 
         if (slowing)
         {
@@ -109,9 +127,13 @@ public class TimeWarp : MonoBehaviour
             if (charge <= 0f)
             {
                 charge = 0f;
-                ExitSlow();
+                requireRightClickRelease = true;
+                ExitSlow(false);
+                return;
             }
             rechargeDelayTimer = rechargeDelay;
+
+            UpdateHoveredEnemy();
 
             if (mouse != null && mouse.leftButton.wasPressedThisFrame) OnWarpClick();
         }
@@ -136,22 +158,33 @@ public class TimeWarp : MonoBehaviour
         if (cam != null) cam.SetZoomOffset(-zoomOutDistance);
         TimeWarpFX.OnEnter(transform.position);
         if (audioFX != null) audioFX.PlayWarpEnter();
+        UpdateHoveredEnemy();
     }
 
-    void ExitSlow()
+    void ExitSlow(bool executeTeleport = false)
     {
         slowing = false;
         if (TimeController.Instance != null) TimeController.Instance.RequestSlow(false);
         TimeWarpFX.OnExit(transform.position);
         if (audioFX != null) audioFX.PlayWarpExit();
 
-        // The single mark is cashed in the moment time resumes: the knight blinks behind
-        // the marked enemy and strikes. The camera stays pulled back until the strike finishes.
         if (markedEnemy != null && markedEnemy.IsDead) markedEnemy = null;
-        markedCount = markedEnemy != null ? 1 : 0;
 
-        if (markedEnemy != null && !executing) StartCoroutine(ExecuteMark());
-        else if (cam != null) cam.SetZoomOffset(0f);
+        if (executeTeleport && markedEnemy != null && !executing)
+        {
+            markedCount = 1;
+            StartCoroutine(ExecuteMark());
+        }
+        else
+        {
+            if (markedEnemy != null)
+            {
+                markedEnemy.SetMarked(false);
+                markedEnemy = null;
+            }
+            markedCount = 0;
+            if (cam != null && !executing) cam.SetZoomOffset(0f);
+        }
     }
 
     /// <summary>
@@ -161,19 +194,26 @@ public class TimeWarp : MonoBehaviour
     {
         executing = true;
         var combat = GetComponent<PlayerCombat>();
+        if (combat != null) combat.SetTeleportSuppressed(true);
 
         // Kinematic for the duration: the controller writes velocity every FixedUpdate and
         // a kinematic body ignores it, so this takes the knight out of its hands cleanly.
         bool wasKinematic = rb != null && rb.isKinematic;
+        bool wasColliderEnabled = box == null || box.enabled;
+        float playerFeetOffset = box != null ? (transform.position.y - box.bounds.min.y) : 0f;
         if (rb != null) { rb.linearVelocity = Vector3.zero; rb.isKinematic = true; }
+        if (box != null) box.enabled = false;
         if (TimeController.Instance != null) TimeController.Instance.RequestExecutionScale(executionTimeScale);
 
         Enemy target = markedEnemy;
         if (target != null && !target.IsDead)
         {
+            // Only counter-hit if the enemy was ALREADY visibly in the middle of an active attack
+            // (drawing/swinging its blade after the red pulse telegraph) before the teleport zip began.
+            bool wasInActiveAttackBeforeZip = target.IsInActiveAttack;
+
             // Prefer landing behind the target at its ground level; if blocked, fall back to in front.
             var targetBox = target.GetComponent<BoxCollider>();
-            float playerFeetOffset = box != null ? (transform.position.y - box.bounds.min.y) : 0f;
             float groundY = targetBox != null ? (targetBox.bounds.min.y + playerFeetOffset) : target.transform.position.y;
 
             int behind = -target.Facing;
@@ -199,12 +239,15 @@ public class TimeWarp : MonoBehaviour
                 yield return null;
             }
 
+            if (box != null) box.enabled = wasColliderEnabled;
+            if (combat != null) combat.SetTeleportSuppressed(false);
+
             if (controller != null) controller.SetFacing(-side);   // turn to face the target
             target.SetMarked(false);
 
-            if (target.IsAttacking)
+            if (wasInActiveAttackBeforeZip && target.IsInActiveAttack)
             {
-                // Teleporting into an enemy mid-attack punishes the player with a counter-hit.
+                // Teleporting into an enemy visibly mid-attack punishes the player with a counter-hit.
                 if (rb != null) { rb.isKinematic = wasKinematic; rb.linearVelocity = Vector3.zero; }
                 if (TimeController.Instance != null) TimeController.Instance.RequestExecutionScale(0f);
                 if (cam != null) cam.SetZoomOffset(0f);
@@ -230,10 +273,20 @@ public class TimeWarp : MonoBehaviour
             if (audioFX != null) audioFX.PlayWarpExecutionStrike();
             if (combat != null) combat.ExecuteStrike(target);
 
-            yield return new WaitForSecondsRealtime(strikePause);
+            if (controller != null && controller.IsBeingPushed)
+                yield return new WaitForSecondsRealtime(Mathf.Min(strikePause, 0.04f));
+            else
+                yield return new WaitForSecondsRealtime(strikePause);
         }
 
-        if (rb != null) { rb.isKinematic = wasKinematic; rb.linearVelocity = Vector3.zero; }
+        if (box != null) box.enabled = wasColliderEnabled;
+        if (combat != null) combat.SetTeleportSuppressed(false);
+        if (rb != null)
+        {
+            rb.isKinematic = wasKinematic;
+            if (controller == null || !controller.IsBeingPushed)
+                rb.linearVelocity = Vector3.zero;
+        }
         if (TimeController.Instance != null) TimeController.Instance.RequestExecutionScale(0f);
         if (cam != null) cam.SetZoomOffset(0f);
 
@@ -242,16 +295,36 @@ public class TimeWarp : MonoBehaviour
         executing = false;
     }
 
-    /// <summary>A click while slowed: mark a single enemy within range. Clicking empty space does nothing.</summary>
+    /// <summary>Update which enemy under/near the cursor is currently selected and highlighted during Time Warp.</summary>
+    void UpdateHoveredEnemy()
+    {
+        var mouse = Mouse.current;
+        if (mouse == null)
+        {
+            SetHighlightedEnemy(null);
+            return;
+        }
+
+        if (mainCam == null) mainCam = Camera.main;
+        if (mainCam == null)
+        {
+            SetHighlightedEnemy(null);
+            return;
+        }
+
+        Vector3 world = ScreenToPlayerPlane(mouse.position.ReadValue());
+        Enemy hovered = EnemyNear(world);
+        SetHighlightedEnemy(hovered);
+    }
+
+    /// <summary>A left click while slowed: immediately teleport to the highlighted enemy and end Time Warp.</summary>
     void OnWarpClick()
     {
-        if (mainCam == null) mainCam = Camera.main;
-        if (mainCam == null) return;
+        UpdateHoveredEnemy();
+        if (markedEnemy == null || markedEnemy.IsDead || executing) return;
 
-        Vector3 world = ScreenToPlayerPlane(Mouse.current.position.ReadValue());
-
-        var enemy = EnemyNear(world);
-        if (enemy != null) MarkEnemy(enemy);
+        requireRightClickRelease = true;
+        ExitSlow(true);
     }
 
     /// <summary>Project the cursor onto the gameplay plane the knight lives on.</summary>
@@ -271,7 +344,8 @@ public class TimeWarp : MonoBehaviour
     Enemy EnemyNear(Vector3 world)
     {
         Enemy best = null;
-        float bestSqr = enemyClickRadius * enemyClickRadius;
+        float bestDistSqr = enemyClickRadius * enemyClickRadius;
+        float bestCenterSqr = float.MaxValue;
         float maxReachSqr = actionRadius * actionRadius;
 
         foreach (var e in Object.FindObjectsByType<Enemy>(FindObjectsSortMode.None))
@@ -283,26 +357,52 @@ public class TimeWarp : MonoBehaviour
             toEnemy.z = 0f;
             if (toEnemy.sqrMagnitude > maxReachSqr) continue;
 
-            // Enemy must be within enemyClickRadius of the click position
-            var d = e.transform.position - world;
+            var enemyBox = e.GetComponent<BoxCollider>();
+            Vector3 enemyCenter = enemyBox != null ? enemyBox.bounds.center : e.transform.position;
+            Vector3 closest = enemyCenter;
+            if (enemyBox != null)
+            {
+                Bounds b = enemyBox.bounds;
+                closest = b.ClosestPoint(new Vector3(world.x, world.y, b.center.z));
+            }
+
+            // Enemy must be within enemyClickRadius of the cursor position
+            var d = closest - world;
             d.z = 0f;
             float sq = d.sqrMagnitude;
-            if (sq > bestSqr) continue;
-            bestSqr = sq;
+            if (sq > bestDistSqr) continue;
+
+            var dc = enemyCenter - world;
+            dc.z = 0f;
+            float centerSq = dc.sqrMagnitude;
+            if (Mathf.Approximately(sq, bestDistSqr) && centerSq >= bestCenterSqr) continue;
+
+            bestDistSqr = sq;
+            bestCenterSqr = centerSq;
             best = e;
         }
         return best;
     }
 
-    void MarkEnemy(Enemy e)
+    void SetHighlightedEnemy(Enemy e)
     {
+        if (markedEnemy != null && markedEnemy.IsDead)
+            markedEnemy = null;
+
         if (markedEnemy == e) return;
         if (markedEnemy != null) markedEnemy.SetMarked(false);
 
         markedEnemy = e;
-        e.SetMarked(true);
-        markedCount = 1;
-        if (audioFX != null) audioFX.PlayWarpMark();
+        if (markedEnemy != null)
+        {
+            markedEnemy.SetMarked(true);
+            markedCount = 1;
+            if (audioFX != null) audioFX.PlayWarpMark();
+        }
+        else
+        {
+            markedCount = 0;
+        }
     }
 
     bool IsDestinationClear(Vector3 candidate)

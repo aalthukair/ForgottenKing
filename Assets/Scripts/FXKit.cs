@@ -241,4 +241,16 @@ public class FXKit : MonoBehaviour
         Instance.Burst(Instance.embers, centre, Instance.emberColor, 14,
                        7f, 1f, Vector3.up * 0.3f, 0.28f, 0.5f, -0.4f);
     }
+
+    /// <summary>Crimson radial pulse emitted when an enemy begins an attack.</summary>
+    public static void EnemyAttackPulse(Vector3 centre, Color color)
+    {
+        if (Instance == null) return;
+        Color bright = new Color(1f, 0.15f, 0.15f, 1f);
+        Color core = new Color(1f, 0.35f, 0.25f, 1f);
+        Instance.Burst(Instance.sparks, centre, bright, 30,
+                       8.5f, 1f, Vector3.zero, 0.46f, 0.30f, 0f);
+        Instance.Burst(Instance.embers, centre, core, 18,
+                       5.0f, 1f, Vector3.up * 0.15f, 0.52f, 0.34f, 0f);
+    }
 }

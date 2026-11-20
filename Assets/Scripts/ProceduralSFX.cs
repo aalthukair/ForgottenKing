@@ -514,29 +514,31 @@ public static class ProceduralSFX
 
     public static float[] PlayerAttackHit()
     {
-        int len = Mathf.RoundToInt(0.25f * SampleRate);
+        int len = Mathf.RoundToInt(0.32f * SampleRate);
         float[] b = new float[len];
         var rng = new Rng(1717u);
         var svf = new SvFilter();
-        float p = 0f;
 
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
             float lp, bp, hp;
-            // Punchy flesh impact transient
-            p += Mathf.Lerp(175f, 42f, Mathf.Clamp01(t / 0.08f)) / SampleRate;
-            float punch = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.12f, 2.1f);
 
-            // Visceral blade cut tear
-            svf.Step(rng.Noise(), Mathf.Lerp(3200f, 750f, t / 0.18f), 2.2f, out lp, out bp, out hp);
-            float cut = bp * EnvAD(t, 0.002f, 0.15f, 1.9f);
+            // Sharp metallic clink transient
+            svf.Step(rng.Noise(), Mathf.Lerp(5400f, 1900f, Mathf.Clamp01(t / 0.05f)), 2.2f, out lp, out bp, out hp);
+            float clink = (bp * 0.7f + hp * 0.5f) * EnvAD(t, 0.0005f, 0.045f, 2.8f);
 
-            // Steel blade resonance
-            float steel = (Mathf.Sin(t * 2240f * Mathf.PI * 2f) + 0.55f * Mathf.Sin(t * 3510f * Mathf.PI * 2f))
-                          * EnvAD(t, 0.001f, 0.18f, 2.8f) * 0.22f;
+            // Inharmonic steel-on-steel partials with slight detuning for sword-clash shimmer
+            float clang = (Mathf.Sin(t * 920f * Mathf.PI * 2f) * 0.55f +
+                           Mathf.Sin(t * 1385f * Mathf.PI * 2f) * 0.75f +
+                           Mathf.Sin(t * 1403f * Mathf.PI * 2f) * 0.55f +
+                           Mathf.Sin(t * 2240f * Mathf.PI * 2f) * 0.65f +
+                           Mathf.Sin(t * 2267f * Mathf.PI * 2f) * 0.45f +
+                           Mathf.Sin(t * 3560f * Mathf.PI * 2f) * 0.45f +
+                           Mathf.Sin(t * 4980f * Mathf.PI * 2f) * 0.28f)
+                          * EnvAD(t, 0.0008f, 0.30f, 2.3f);
 
-            b[i] = punch * 0.7f + cut * 0.65f + steel;
+            b[i] = clink * 0.75f + clang * 0.42f;
         }
         NormalizeAndFade(b, 0.92f);
         return b;
@@ -992,13 +994,12 @@ public static class ProceduralSFX
 
     public static float[] EnemyAttackSwing(int attackIndex)
     {
-        float dur = attackIndex == 0 ? 0.26f : 0.34f;
+        float dur = attackIndex == 0 ? 0.28f : 0.36f;
         int len = Mathf.RoundToInt(dur * SampleRate);
         float[] b = new float[len];
         var rng = new Rng((uint)(4343 + attackIndex * 199));
         var svf = new SvFilter();
-        float vPhase = 0f, edgeP = 0f;
-        float pitch = attackIndex == 0 ? 1.0f : 0.85f;
+        float pitch = attackIndex == 0 ? 1.0f : 0.88f;
 
         for (int i = 0; i < len; i++)
         {
@@ -1007,46 +1008,58 @@ public static class ProceduralSFX
             float lp, bp, hp;
             float arc = Mathf.Sin(Mathf.Pow(u, 0.68f) * Mathf.PI);
 
-            // Telegraph weapon swoosh
-            svf.Step(rng.Noise(), (280f + 1550f * arc) * pitch, 3.2f, out lp, out bp, out hp);
-            float swoosh = bp * EnvAD(t, 0.02f, dur - 0.03f, 1.6f);
+            // Crisp metallic scrape + blade swoosh
+            svf.Step(rng.Noise(), (1200f + 2600f * arc) * pitch, 3.6f, out lp, out bp, out hp);
+            float scrape = (bp * 0.65f + hp * 0.35f) * EnvAD(t, 0.004f, dur - 0.02f, 1.8f);
 
-            // Soldier exertion grunt
-            float grunt = VocalGrunt(t - 0.01f, 0.16f, 130f * pitch, 105f * pitch, 520f, 1120f, ref vPhase, ref rng);
+            // Sharp steel-on-steel clash transient & ring
+            float clashT = t - 0.03f;
+            float clang = 0f;
+            if (clashT >= 0f)
+            {
+                clang = (Mathf.Sin(clashT * 960f * pitch * Mathf.PI * 2f) * 0.55f +
+                         Mathf.Sin(clashT * 1470f * pitch * Mathf.PI * 2f) * 0.75f +
+                         Mathf.Sin(clashT * 1492f * pitch * Mathf.PI * 2f) * 0.55f +
+                         Mathf.Sin(clashT * 2390f * pitch * Mathf.PI * 2f) * 0.65f +
+                         Mathf.Sin(clashT * 3720f * pitch * Mathf.PI * 2f) * 0.45f)
+                        * EnvAD(clashT, 0.001f, dur - 0.04f, 2.2f);
+            }
 
-            edgeP += (1450f + 650f * arc) * pitch / SampleRate;
-            float blade = Mathf.Sin(edgeP * Mathf.PI * 2f) * EnvAD(t, 0.02f, dur * 0.7f, 2.2f) * 0.16f;
-
-            b[i] = swoosh * 0.78f + grunt * 0.48f + blade;
+            b[i] = scrape * 0.45f + clang * 0.55f;
         }
-        NormalizeAndFade(b, 0.88f);
+        NormalizeAndFade(b, 0.90f);
         return b;
     }
 
     public static float[] EnemyWeaponHit()
     {
-        int len = Mathf.RoundToInt(0.28f * SampleRate);
+        int len = Mathf.RoundToInt(0.36f * SampleRate);
         float[] b = new float[len];
         var rng = new Rng(4545u);
         var svf = new SvFilter();
-        float p = 0f;
 
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
             float lp, bp, hp;
-            p += Mathf.Lerp(190f, 38f, Mathf.Clamp01(t / 0.09f)) / SampleRate;
-            float impact = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.15f, 2.0f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(3600f, 680f, t / 0.20f), 2.4f, out lp, out bp, out hp);
-            float slash = bp * EnvAD(t, 0.001f, 0.18f, 1.8f);
+            // Sharp metallic impact strike
+            svf.Step(rng.Noise(), Mathf.Lerp(5800f, 1700f, Mathf.Clamp01(t / 0.06f)), 2.0f, out lp, out bp, out hp);
+            float strike = (bp * 0.65f + hp * 0.55f) * EnvAD(t, 0.0005f, 0.055f, 2.6f);
 
-            float ring = (Mathf.Sin(t * 1980f * Mathf.PI * 2f) + 0.65f * Mathf.Sin(t * 3140f * Mathf.PI * 2f))
-                         * EnvAD(t, 0.001f, 0.24f, 2.6f) * 0.26f;
+            // Resonant steel-on-steel sword clang (inharmonic partials + beating)
+            float clang = (Mathf.Sin(t * 840f * Mathf.PI * 2f) * 0.55f +
+                           Mathf.Sin(t * 1275f * Mathf.PI * 2f) * 0.80f +
+                           Mathf.Sin(t * 1293f * Mathf.PI * 2f) * 0.60f +
+                           Mathf.Sin(t * 2090f * Mathf.PI * 2f) * 0.70f +
+                           Mathf.Sin(t * 2116f * Mathf.PI * 2f) * 0.50f +
+                           Mathf.Sin(t * 3310f * Mathf.PI * 2f) * 0.48f +
+                           Mathf.Sin(t * 4680f * Mathf.PI * 2f) * 0.30f)
+                          * EnvAD(t, 0.0008f, 0.34f, 2.1f);
 
-            b[i] = impact * 0.72f + slash * 0.68f + ring;
+            b[i] = strike * 0.72f + clang * 0.45f;
         }
-        NormalizeAndFade(b, 0.92f);
+        NormalizeAndFade(b, 0.94f);
         return b;
     }
 

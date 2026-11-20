@@ -7,8 +7,7 @@ using UnityEngine;
 /// and special abilities (Time Warp enter/loop/exit/blink/mark/execution, Element Siphon
 /// channeling loop, absorb completion, and ability unlock).
 ///
-/// Auto-populates any unassigned AudioClip slots via ProceduralSFX at runtime so every
-/// action always has sound even if an Inspector reference is cleared.
+/// Any AudioClip slot left empty (None) in the Inspector will simply stay silent.
 /// </summary>
 [RequireComponent(typeof(PlayerController))]
 [DisallowMultipleComponent]
@@ -59,6 +58,7 @@ public class PlayerAudio : MonoBehaviour
     PlayerCombat combat;
     TimeWarp warp;
     ElementAbsorber absorber;
+    Animator anim;
     Rigidbody rb;
 
     AudioSource primarySource;
@@ -69,7 +69,7 @@ public class PlayerAudio : MonoBehaviour
     AudioSource warpLoopSource;
     AudioSource absorbLoopSource;
 
-    float stepTimer;
+    int lastStepHalf = -1;
     int lastFootstepIdx = -1;
 
     void Awake()
@@ -78,9 +78,9 @@ public class PlayerAudio : MonoBehaviour
         combat = GetComponent<PlayerCombat>();
         warp = GetComponent<TimeWarp>();
         absorber = GetComponent<ElementAbsorber>();
+        anim = GetComponentInChildren<Animator>();
         rb = GetComponent<Rigidbody>();
 
-        EnsureClips();
         BuildSources();
     }
 
@@ -106,53 +106,6 @@ public class PlayerAudio : MonoBehaviour
             absorber.onAbsorbed -= OnElementAbsorbed;
             absorber.onAbilityUnlocked -= OnAbilityUnlocked;
         }
-    }
-
-    void EnsureClips()
-    {
-        if (runFootsteps == null || runFootsteps.Length == 0 || runFootsteps[0] == null)
-        {
-            runFootsteps = new[]
-            {
-                ProceduralSFX.CreateClip("Player_Footstep_Run_1", ProceduralSFX.PlayerFootstepRun(0)),
-                ProceduralSFX.CreateClip("Player_Footstep_Run_2", ProceduralSFX.PlayerFootstepRun(1)),
-                ProceduralSFX.CreateClip("Player_Footstep_Run_3", ProceduralSFX.PlayerFootstepRun(2))
-            };
-        }
-        if (crouchFootsteps == null || crouchFootsteps.Length == 0 || crouchFootsteps[0] == null)
-        {
-            crouchFootsteps = new[]
-            {
-                ProceduralSFX.CreateClip("Player_Footstep_Crouch_1", ProceduralSFX.PlayerFootstepCrouch(0)),
-                ProceduralSFX.CreateClip("Player_Footstep_Crouch_2", ProceduralSFX.PlayerFootstepCrouch(1))
-            };
-        }
-        if (jumpClip == null)           jumpClip           = ProceduralSFX.CreateClip("Player_Jump", ProceduralSFX.PlayerJump());
-        if (softLandClip == null)       softLandClip       = ProceduralSFX.CreateClip("Player_Land_Soft", ProceduralSFX.PlayerLandSoft());
-        if (hardLandClip == null)       hardLandClip       = ProceduralSFX.CreateClip("Player_Land_Hard", ProceduralSFX.PlayerLandHard());
-        if (airDashClip == null)        airDashClip        = ProceduralSFX.CreateClip("Player_Dash_Air", ProceduralSFX.PlayerDashAir());
-        if (rollClip == null)           rollClip           = ProceduralSFX.CreateClip("Player_Roll", ProceduralSFX.PlayerRoll());
-        if (slideLoopClip == null)      slideLoopClip      = ProceduralSFX.CreateClip("Player_Slide_Loop", ProceduralSFX.PlayerSlideLoop());
-        if (wallJumpClip == null)       wallJumpClip       = ProceduralSFX.CreateClip("Player_WallJump", ProceduralSFX.PlayerWallJump());
-        if (dashJumpClip == null)       dashJumpClip       = ProceduralSFX.CreateClip("Player_DashJump", ProceduralSFX.PlayerDashJump());
-
-        if (attack1SwingClip == null)   attack1SwingClip   = ProceduralSFX.CreateClip("Player_Attack1_Swing", ProceduralSFX.PlayerAttack1Swing());
-        if (attack2SwingClip == null)   attack2SwingClip   = ProceduralSFX.CreateClip("Player_Attack2_Swing", ProceduralSFX.PlayerAttack2Swing());
-        if (attackHitClip == null)      attackHitClip      = ProceduralSFX.CreateClip("Player_Attack_Hit", ProceduralSFX.PlayerAttackHit());
-        if (attackCritClip == null)     attackCritClip     = ProceduralSFX.CreateClip("Player_Attack_Crit", ProceduralSFX.PlayerAttackCrit());
-        if (hurtClip == null)           hurtClip           = ProceduralSFX.CreateClip("Player_Hurt", ProceduralSFX.PlayerHurt());
-        if (deathClip == null)          deathClip          = ProceduralSFX.CreateClip("Player_Death", ProceduralSFX.PlayerDeath());
-
-        if (warpEnterClip == null)      warpEnterClip      = ProceduralSFX.CreateClip("Player_TimeWarp_Enter", ProceduralSFX.PlayerTimeWarpEnter());
-        if (warpLoopClip == null)       warpLoopClip       = ProceduralSFX.CreateClip("Player_TimeWarp_Loop", ProceduralSFX.PlayerTimeWarpLoop());
-        if (warpExitClip == null)       warpExitClip       = ProceduralSFX.CreateClip("Player_TimeWarp_Exit", ProceduralSFX.PlayerTimeWarpExit());
-        if (warpBlinkClip == null)      warpBlinkClip      = ProceduralSFX.CreateClip("Player_TimeWarp_Blink", ProceduralSFX.PlayerTimeWarpBlink());
-        if (warpMarkClip == null)       warpMarkClip       = ProceduralSFX.CreateClip("Player_TimeWarp_Mark", ProceduralSFX.PlayerTimeWarpMark());
-        if (warpExecZipClip == null)    warpExecZipClip    = ProceduralSFX.CreateClip("Player_TimeWarp_ExecZip", ProceduralSFX.PlayerTimeWarpExecZip());
-        if (warpExecSlashClip == null)  warpExecSlashClip  = ProceduralSFX.CreateClip("Player_TimeWarp_ExecSlash", ProceduralSFX.PlayerTimeWarpExecSlash());
-        if (absorbLoopClip == null)     absorbLoopClip     = ProceduralSFX.CreateClip("Player_Absorb_Loop", ProceduralSFX.PlayerAbsorbLoop());
-        if (absorbCompleteClip == null) absorbCompleteClip = ProceduralSFX.CreateClip("Player_Absorb_Complete", ProceduralSFX.PlayerAbsorbComplete());
-        if (abilityUnlockClip == null)  abilityUnlockClip  = ProceduralSFX.CreateClip("Player_Ability_Unlock", ProceduralSFX.PlayerAbilityUnlock());
     }
 
     void BuildSources()
@@ -210,35 +163,39 @@ public class PlayerAudio : MonoBehaviour
 
     void TickFootsteps(float udt, bool dead)
     {
-        if (dead || controller == null || rb == null || !controller.IsGrounded || controller.IsAttacking)
+        if (dead || controller == null || rb == null || anim == null || !controller.IsGrounded || controller.IsAttacking)
         {
-            stepTimer = 0.04f;
+            lastStepHalf = -1;
             return;
         }
 
         var st = controller.state;
         if (st != PlayerController.MoveState.Run && st != PlayerController.MoveState.CrouchWalk)
         {
-            stepTimer = 0.04f;
+            lastStepHalf = -1;
             return;
         }
 
-        float vx = Mathf.Abs(rb.linearVelocity.x);
-        if (vx < 1.2f)
+        if (Mathf.Abs(rb.linearVelocity.x) < 1.0f)
         {
-            stepTimer = 0.04f;
+            lastStepHalf = -1;
             return;
         }
 
+        var animState = anim.GetCurrentAnimatorStateInfo(0);
         bool crouching = st == PlayerController.MoveState.CrouchWalk;
-        float baseInterval = crouching ? crouchStepInterval : runStepInterval;
-        float refSpeed = crouching ? controller.maxRunSpeed * controller.crouchSpeedMult : controller.maxRunSpeed;
-        float speedRatio = Mathf.Clamp(vx / Mathf.Max(refSpeed, 0.5f), 0.55f, 1.4f);
-
-        stepTimer -= Time.deltaTime * speedRatio;
-        if (stepTimer <= 0f)
+        if (!animState.IsName(crouching ? "CrouchWalk" : "Run"))
         {
-            stepTimer = baseInterval;
+            lastStepHalf = -1;
+            return;
+        }
+
+        // Sync footsteps to the two strides of the Run / CrouchWalk animation cycle.
+        float phase = Mathf.Repeat(animState.normalizedTime, 1f);
+        int stepHalf = (phase >= 0.10f && phase < 0.60f) ? 0 : 1;
+        if (stepHalf != lastStepHalf)
+        {
+            lastStepHalf = stepHalf;
             PlayFootstep(crouching);
         }
     }
@@ -247,7 +204,7 @@ public class PlayerAudio : MonoBehaviour
     {
         if (slideLoopSource == null) return;
 
-        bool sliding = !dead && controller != null && controller.IsGrounded &&
+        bool sliding = !dead && slideLoopClip != null && controller != null && controller.IsGrounded &&
                        controller.state == PlayerController.MoveState.Slide;
 
         if (sliding)
@@ -275,7 +232,7 @@ public class PlayerAudio : MonoBehaviour
     {
         if (warpLoopSource == null) return;
 
-        bool slowing = !dead && warp != null && warp.IsSlowing;
+        bool slowing = !dead && warpLoopClip != null && warp != null && warp.IsSlowing;
         if (slowing)
         {
             if (!warpLoopSource.isPlaying)
@@ -296,7 +253,7 @@ public class PlayerAudio : MonoBehaviour
     {
         if (absorbLoopSource == null) return;
 
-        bool channeling = !dead && absorber != null && absorber.holdProgress > 0.005f;
+        bool channeling = !dead && absorbLoopClip != null && absorber != null && absorber.holdProgress > 0.005f;
         if (channeling)
         {
             if (!absorbLoopSource.isPlaying)
@@ -447,122 +404,4 @@ public class PlayerAudio : MonoBehaviour
     void OnWeaponHit(IDamageable victim, bool wasCritical) => PlayAttackHit(wasCritical);
     void OnElementAbsorbed(Element element, int amount) => PlayAbsorbComplete();
     void OnAbilityUnlocked(Element element) => PlayAbilityUnlock();
-
-#if UNITY_EDITOR
-    void Reset() => EditorAssignClips();
-    void OnValidate() => EditorAssignClips();
-
-    public bool EditorAssignClips()
-    {
-        bool changed = false;
-        changed |= LoadArray(ref runFootsteps, new[]
-        {
-            "Assets/Audio/Player/Player_Footstep_Run_1.wav",
-            "Assets/Audio/Player/Player_Footstep_Run_2.wav",
-            "Assets/Audio/Player/Player_Footstep_Run_3.wav"
-        });
-        changed |= LoadArray(ref crouchFootsteps, new[]
-        {
-            "Assets/Audio/Player/Player_Footstep_Crouch_1.wav",
-            "Assets/Audio/Player/Player_Footstep_Crouch_2.wav"
-        });
-        changed |= LoadClip(ref jumpClip,           "Assets/Audio/Player/Player_Jump.wav");
-        changed |= LoadClip(ref softLandClip,       "Assets/Audio/Player/Player_Land_Soft.wav");
-        changed |= LoadClip(ref hardLandClip,       "Assets/Audio/Player/Player_Land_Hard.wav");
-        changed |= LoadClip(ref airDashClip,        "Assets/Audio/Player/Player_Dash_Air.wav");
-        changed |= LoadClip(ref rollClip,           "Assets/Audio/Player/Player_Roll.wav");
-        changed |= LoadClip(ref slideLoopClip,      "Assets/Audio/Player/Player_Slide_Loop.wav");
-        changed |= LoadClip(ref wallJumpClip,       "Assets/Audio/Player/Player_WallJump.wav");
-        changed |= LoadClip(ref dashJumpClip,       "Assets/Audio/Player/Player_DashJump.wav");
-
-        changed |= LoadClip(ref attack1SwingClip,   "Assets/Audio/Player/Player_Attack1_Swing.wav");
-        changed |= LoadClip(ref attack2SwingClip,   "Assets/Audio/Player/Player_Attack2_Swing.wav");
-        changed |= LoadClip(ref attackHitClip,      "Assets/Audio/Player/Player_Attack_Hit.wav");
-        changed |= LoadClip(ref attackCritClip,     "Assets/Audio/Player/Player_Attack_Crit.wav");
-        changed |= LoadClip(ref hurtClip,           "Assets/Audio/Player/Player_Hurt.wav");
-        changed |= LoadClip(ref deathClip,          "Assets/Audio/Player/Player_Death.wav");
-
-        changed |= LoadClip(ref warpEnterClip,      "Assets/Audio/Player/Player_TimeWarp_Enter.wav");
-        changed |= LoadClip(ref warpLoopClip,       "Assets/Audio/Player/Player_TimeWarp_Loop.wav");
-        changed |= LoadClip(ref warpExitClip,       "Assets/Audio/Player/Player_TimeWarp_Exit.wav");
-        changed |= LoadClip(ref warpBlinkClip,      "Assets/Audio/Player/Player_TimeWarp_Blink.wav");
-        changed |= LoadClip(ref warpMarkClip,       "Assets/Audio/Player/Player_TimeWarp_Mark.wav");
-        changed |= LoadClip(ref warpExecZipClip,    "Assets/Audio/Player/Player_TimeWarp_ExecZip.wav");
-        changed |= LoadClip(ref warpExecSlashClip,  "Assets/Audio/Player/Player_TimeWarp_ExecSlash.wav");
-        changed |= LoadClip(ref absorbLoopClip,     "Assets/Audio/Player/Player_Absorb_Loop.wav");
-        changed |= LoadClip(ref absorbCompleteClip, "Assets/Audio/Player/Player_Absorb_Complete.wav");
-        changed |= LoadClip(ref abilityUnlockClip,  "Assets/Audio/Player/Player_Ability_Unlock.wav");
-        return changed;
-    }
-
-    static bool LoadClip(ref AudioClip slot, string path)
-    {
-        if (slot != null) return false;
-        var loaded = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(path);
-        if (loaded == null) return false;
-        slot = loaded;
-        return true;
-    }
-
-    static bool LoadArray(ref AudioClip[] arr, string[] paths)
-    {
-        bool needsLoad = arr == null || arr.Length != paths.Length;
-        if (!needsLoad)
-        {
-            for (int i = 0; i < arr.Length; i++)
-                if (arr[i] == null) { needsLoad = true; break; }
-        }
-        if (!needsLoad) return false;
-
-        var result = new AudioClip[paths.Length];
-        bool anyLoaded = false;
-        for (int i = 0; i < paths.Length; i++)
-        {
-            result[i] = UnityEditor.AssetDatabase.LoadAssetAtPath<AudioClip>(paths[i]);
-            if (result[i] != null) anyLoaded = true;
-        }
-        if (!anyLoaded) return false;
-        arr = result;
-        return true;
-    }
-
-    [UnityEditor.InitializeOnLoadMethod]
-    static void AutoAttachInEditor()
-    {
-        UnityEditor.EditorApplication.delayCall += () =>
-        {
-            if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode) return;
-
-            var players = FindObjectsByType<PlayerController>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            bool sceneDirty = false;
-            foreach (var pc in players)
-            {
-                if (pc == null) continue;
-                var go = pc.gameObject;
-                if (go.GetComponent<AudioSource>() == null)
-                {
-                    var src = go.AddComponent<AudioSource>();
-                    src.playOnAwake = false;
-                    sceneDirty = true;
-                }
-                var pa = go.GetComponent<PlayerAudio>();
-                if (pa == null)
-                {
-                    pa = go.AddComponent<PlayerAudio>();
-                    sceneDirty = true;
-                }
-                if (pa.EditorAssignClips())
-                {
-                    UnityEditor.EditorUtility.SetDirty(pa);
-                    sceneDirty = true;
-                }
-            }
-            if (sceneDirty)
-            {
-                UnityEditor.SceneManagement.EditorSceneManager.MarkAllScenesDirty();
-                UnityEditor.SceneManagement.EditorSceneManager.SaveOpenScenes();
-            }
-        };
-    }
-#endif
 }

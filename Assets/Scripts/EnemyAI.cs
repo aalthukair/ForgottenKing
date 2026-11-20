@@ -19,6 +19,20 @@ public class EnemyAI : MonoBehaviour
     [Tooltip("Horizontal distance to stop walking and perform Attack1.")]
     public float meleeRange = 2.6f;
 
+    [Header("Surround & Flanking")]
+    [Tooltip("Ideal horizontal distance from the player for the front attacker on each side.")]
+    public float meleeHoldDist = 2.1f;
+    [Tooltip("Extra horizontal spacing per additional enemy waiting on the same side.")]
+    public float slotSpacing = 1.8f;
+    [Tooltip("Minimum horizontal distance from the player before stepping back slightly.")]
+    public float minPersonalSpace = 1.15f;
+    [Tooltip("Horizontal distance within which an enemy assigned to the opposite side will leap-dash over the player.")]
+    public float flankJumpRange = 6.5f;
+    [Tooltip("Radius within which nearby allies gently push apart horizontally.")]
+    public float separationRadius = 1.25f;
+    [Tooltip("Strength of horizontal ally separation.")]
+    public float separationWeight = 1.8f;
+
     [Header("Walk")]
     public float walkSpeed = 4.2f;
     public float walkAccel = 28f;
@@ -35,7 +49,17 @@ public class EnemyAI : MonoBehaviour
     public float attack1Cooldown = 1.1f;
     public float attack2Cooldown = 1.5f;
     [Tooltip("Horizontal distance while airborne to trigger the jumping Attack2 slash.")]
-    public float jumpAttackRange = 4.8f;
+    public float jumpAttackRange = 3.0f;
+
+    [Header("Jump-On-Player Main Attack")]
+    [Tooltip("When enabled, this enemy's main attack is leaping onto the player from the ground.")]
+    public bool mainAttackIsJumpOnPlayer = false;
+    [Tooltip("Minimum horizontal distance for the jump-pounce attack.")]
+    public float jumpAttackMinRange = 0.5f;
+    [Tooltip("Maximum horizontal distance to initiate the jump-pounce attack.")]
+    public float jumpAttackMaxRange = 8.5f;
+    [Tooltip("Windup seconds before launching off the ground during the jump-pounce attack.")]
+    public float jumpAttackWindup = 0.22f;
 
     [Header("Ground Check")]
     [Tooltip("Layers counted as solid ground (layers 6 and 7 in SampleScene = 192).")]
@@ -49,13 +73,19 @@ public class EnemyAI : MonoBehaviour
     BoxCollider box;
     Animator anim;
     PlayerCombat target;
+    TimeWarp targetWarp;
 
     bool grounded = true;
+    public bool IsGrounded => grounded;
+    public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
+    public bool IsAttackingOrStunned => enemy != null && (enemy.IsAttacking || enemy.IsStunned);
     float dashTimer;
     float dashCooldownTimer;
     float attack1CooldownTimer;
     float attack2CooldownTimer;
     bool airAttackTriggered;
+    float jumpWindupTimer;
+    bool jumpAttackLaunched;
 
     static readonly int H_Grounded = Animator.StringToHash("Grounded");
     static readonly int H_VelY     = Animator.StringToHash("VelY");
@@ -69,9 +99,40 @@ public class EnemyAI : MonoBehaviour
         FindTarget();
     }
 
+    void OnEnable()
+    {
+        if (Application.isPlaying)
+        {
+            EnemyFlankCoordinator.Instance?.Register(this);
+        }
+    }
+
+    void OnDisable()
+    {
+        if (Application.isPlaying)
+        {
+            EnemyFlankCoordinator.Instance?.Unregister(this);
+        }
+    }
+
     void FindTarget()
     {
-        if (target == null) target = Object.FindFirstObjectByType<PlayerCombat>();
+        if (target == null)
+        {
+            target = Object.FindFirstObjectByType<PlayerCombat>();
+            if (target != null) targetWarp = target.GetComponent<TimeWarp>();
+        }
+    }
+
+    /// <summary>
+    /// Brief recovery pause after shoving the player away so the enemy does not immediately
+    /// start a phantom swing on the same frame as the defensive push.
+    /// </summary>
+    public void OnDefensivePushTriggered()
+    {
+        attack1CooldownTimer = Mathf.Max(attack1CooldownTimer, 0.45f);
+        attack2CooldownTimer = Mathf.Max(attack2CooldownTimer, 0.45f);
+        dashCooldownTimer = Mathf.Max(dashCooldownTimer, 0.35f);
     }
 
     void Update()
@@ -134,6 +195,32 @@ public class EnemyAI : MonoBehaviour
         // While swinging: Attack1 plants feet on the ground; Attack2 keeps airborne momentum.
         if (enemy.IsAttacking)
         {
+            if (mainAttackIsJumpOnPlayer)
+            {
+                if (!jumpAttackLaunched)
+                {
+                    jumpWindupTimer -= Time.fixedDeltaTime;
+                    if (jumpWindupTimer <= 0f)
+                    {
+                        jumpAttackLaunched = true;
+                        grounded = false;
+                        float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
+                        float flightTime = Mathf.Max(0.35f, (2f * jumpVelocity) / Mathf.Max(gravity, 1f));
+                        float vx = Mathf.Clamp(dx / flightTime, -dashSpeed, dashSpeed);
+                        rb.linearVelocity = new Vector2(vx, jumpVelocity);
+                    }
+                    else
+                    {
+                        BrakeHorizontal();
+                    }
+                }
+                else if (grounded && rb.linearVelocity.y <= 0.1f)
+                {
+                    BrakeHorizontal();
+                }
+                return;
+            }
+
             if (enemy.CurrentAttackIndex == 0 && grounded)
                 BrakeHorizontal();
             return;
@@ -141,10 +228,22 @@ public class EnemyAI : MonoBehaviour
 
         enemy.SetFacing(dir);
 
+        bool playerExecutingTeleport = targetWarp != null && (targetWarp.IsExecuting || targetWarp.IsSlowing);
+
         if (!grounded)
         {
-            // Second attack: done while jumping toward the player.
-            if (!airAttackTriggered && attack2CooldownTimer <= 0f && absDx <= jumpAttackRange && Mathf.Abs(dy) <= 4.5f)
+            if (mainAttackIsJumpOnPlayer) return;
+
+            // Jumping alone is not an attack. Only start the jumping Attack2 slash (which begins
+            // with drawing the blade + red pulse) when close to the player, descending/near apex,
+            // and never in reaction to the player's time-warp slow/teleport.
+            float effectiveJumpAttackRange = Mathf.Min(jumpAttackRange, 3.0f);
+            if (!playerExecutingTeleport &&
+                !airAttackTriggered &&
+                attack2CooldownTimer <= 0f &&
+                rb.linearVelocity.y <= 3.5f &&
+                absDx <= effectiveJumpAttackRange &&
+                Mathf.Abs(dy) <= 2.4f)
             {
                 airAttackTriggered = true;
                 attack2CooldownTimer = attack2Cooldown;
@@ -154,10 +253,89 @@ public class EnemyAI : MonoBehaviour
         }
 
         // Grounded decisions
-        if (absDx <= meleeRange && Mathf.Abs(dy) <= 3.0f)
+        if (mainAttackIsJumpOnPlayer)
         {
-            BrakeHorizontal();
-            if (attack1CooldownTimer <= 0f)
+            if (absDx <= jumpAttackMaxRange && Mathf.Abs(dy) <= 4.0f)
+            {
+                BrakeHorizontal();
+                if (!playerExecutingTeleport && attack2CooldownTimer <= 0f)
+                {
+                    attack2CooldownTimer = attack2Cooldown;
+                    jumpWindupTimer = jumpAttackWindup;
+                    jumpAttackLaunched = false;
+                    enemy.Attack(1);
+                }
+            }
+            else
+            {
+                // Slowly walk toward the player until within jump-pounce range.
+                var v = rb.linearVelocity;
+                v.x = Mathf.MoveTowards(v.x, dir * walkSpeed, walkAccel * Time.fixedDeltaTime);
+                rb.linearVelocity = v;
+            }
+            return;
+        }
+
+        EnemyFlankCoordinator coordinator = EnemyFlankCoordinator.Instance;
+        int assignedSide = transform.position.x < target.transform.position.x ? -1 : 1;
+        int slotIndex = 0;
+        float targetX = target.transform.position.x + assignedSide * meleeHoldDist;
+        if (coordinator != null)
+        {
+            coordinator.TryGetSurroundTarget(this, target.transform, out assignedSide, out slotIndex, out targetX);
+        }
+
+        int currentSide = transform.position.x < target.transform.position.x ? -1 : 1;
+
+        if (currentSide != assignedSide)
+        {
+            // Assigned to the opposite side of the player: vault over when in range,
+            // otherwise close distance or take an opportunistic swing if right in front.
+            bool canVault = absDx <= flankJumpRange &&
+                            dashCooldownTimer <= 0f &&
+                            (coordinator == null || coordinator.HasSideClearance(target.transform.position, assignedSide, meleeHoldDist + 0.4f));
+
+            if (canVault)
+            {
+                StartJumpDash(assignedSide);
+            }
+            else if (absDx > farRange && dashCooldownTimer <= 0f)
+            {
+                StartJumpDash(dir);
+            }
+            else if (absDx <= meleeRange && Mathf.Abs(dy) <= 3.0f)
+            {
+                BrakeHorizontal();
+                if (!playerExecutingTeleport && attack1CooldownTimer <= 0f)
+                {
+                    attack1CooldownTimer = attack1Cooldown;
+                    enemy.Attack(0);
+                }
+            }
+            else
+            {
+                MoveHorizontalToward(dir * walkSpeed);
+            }
+            return;
+        }
+
+        float distToSlot = targetX - transform.position.x;
+        float absDistToSlot = Mathf.Abs(distToSlot);
+        float sep = coordinator != null ? coordinator.ComputeHorizontalSeparation(this, separationRadius, separationWeight) : 0f;
+
+        if (slotIndex == 0 && absDx <= meleeRange && Mathf.Abs(dy) <= 3.0f)
+        {
+            if (absDx < minPersonalSpace)
+            {
+                // Too close to the player: step back toward optimal melee hold distance.
+                MoveHorizontalToward(-dir * walkSpeed * 0.75f);
+            }
+            else
+            {
+                BrakeHorizontal();
+            }
+
+            if (!playerExecutingTeleport && attack1CooldownTimer <= 0f)
             {
                 attack1CooldownTimer = attack1Cooldown;
                 enemy.Attack(0);
@@ -165,20 +343,37 @@ public class EnemyAI : MonoBehaviour
         }
         else if (absDx > farRange && dashCooldownTimer <= 0f)
         {
-            // Far away: jump and dash toward the player.
-            dashTimer = dashDuration;
-            dashCooldownTimer = dashCooldown;
-            airAttackTriggered = false;
-            grounded = false;
-            rb.linearVelocity = new Vector2(dir * dashSpeed, jumpVelocity);
+            // Far away: jump and dash toward our surround slot.
+            int dashDir = distToSlot >= 0f ? 1 : -1;
+            StartJumpDash(dashDir);
+        }
+        else if (absDistToSlot <= 0.35f && Mathf.Abs(sep) < 0.1f)
+        {
+            BrakeHorizontal();
         }
         else
         {
-            // Near/mid range: walk toward the player.
-            var v = rb.linearVelocity;
-            v.x = Mathf.MoveTowards(v.x, dir * walkSpeed, walkAccel * Time.fixedDeltaTime);
-            rb.linearVelocity = v;
+            // Move into assigned surround slot while maintaining ally separation.
+            float desiredDir = absDistToSlot > 0.35f ? Mathf.Sign(distToSlot) : 0f;
+            float desiredVx = Mathf.Clamp(desiredDir * walkSpeed + sep, -walkSpeed, walkSpeed);
+            MoveHorizontalToward(desiredVx);
         }
+    }
+
+    void StartJumpDash(int dashDir)
+    {
+        dashTimer = dashDuration;
+        dashCooldownTimer = dashCooldown;
+        airAttackTriggered = false;
+        grounded = false;
+        rb.linearVelocity = new Vector2(dashDir * dashSpeed, jumpVelocity);
+    }
+
+    void MoveHorizontalToward(float targetVelX)
+    {
+        var v = rb.linearVelocity;
+        v.x = Mathf.MoveTowards(v.x, targetVelX, walkAccel * Time.fixedDeltaTime);
+        rb.linearVelocity = v;
     }
 
     void BrakeHorizontal()

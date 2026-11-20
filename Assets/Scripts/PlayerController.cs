@@ -129,6 +129,12 @@ public class PlayerController : MonoBehaviour
     float stunTimer;
     Vector2 pendingKnockback;
     bool hasPendingKnockback;
+    float pushTimer;
+    float pushDurationTotal;
+    float pushTargetDistance;
+    int pushDirection;
+    float pushInitialVelY;
+    bool hasPendingPush;
     readonly RaycastHit[] groundHits = new RaycastHit[8];
     readonly RaycastHit[] wallHits = new RaycastHit[8];
 
@@ -148,7 +154,8 @@ public class PlayerController : MonoBehaviour
     public bool IsDashing => dashing;
     public bool IsGrounded => grounded;
     public int Facing => facing;
-    public bool IsStunned => stunTimer > 0f;
+    public bool IsStunned => stunTimer > 0f || pushTimer > 0f;
+    public bool IsBeingPushed => pushTimer > 0f;
 
     /// <summary>Set by PlayerCombat while a swing is playing. Plants the knight and locks facing.</summary>
     public bool IsAttacking { get; set; }
@@ -176,6 +183,26 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Push the player horizontally by an exact world-unit distance over the given duration.
+    /// Used when an enemy pushes the player back to save itself after taking hits.
+    /// </summary>
+    public void ApplyPush(int direction, float distance, float duration, float upwardVelocity = 0f, float extraStun = 0f)
+    {
+        pushDirection = direction >= 0 ? 1 : -1;
+        pushTargetDistance = Mathf.Max(0f, distance);
+        pushDurationTotal = Mathf.Max(0.05f, duration);
+        pushTimer = pushDurationTotal;
+        pushInitialVelY = upwardVelocity;
+        hasPendingPush = true;
+        hasPendingKnockback = false;
+
+        stunTimer = Mathf.Max(stunTimer, pushDurationTotal + Mathf.Max(0f, extraStun));
+        dashing = false;
+        sliding = false;
+        SetFacing(-pushDirection);
+    }
+
     void Awake()
     {
         rb   = GetComponent<Rigidbody>();
@@ -183,7 +210,6 @@ public class PlayerController : MonoBehaviour
         sr   = GetComponentInChildren<SpriteRenderer>();
         anim = GetComponentInChildren<Animator>();
         audioFX = GetComponent<PlayerAudio>();
-        if (audioFX == null) audioFX = gameObject.AddComponent<PlayerAudio>();
         baseScaleX = Mathf.Abs(transform.localScale.x);
 
         rb.useGravity = false;   // we integrate our own, so Dash can ignore it
@@ -215,7 +241,8 @@ public class PlayerController : MonoBehaviour
         if (dashCdTimer > 0f) dashCdTimer -= Time.deltaTime;
         if (dashJumpTimer > 0f) dashJumpTimer -= Time.deltaTime;
         if (wallLockTimer > 0f) wallLockTimer -= Time.deltaTime;
-        if (stunTimer > 0f) stunTimer -= Time.deltaTime;
+        if (stunTimer > 0f && !(rb != null && rb.isKinematic && pushTimer > 0f))
+            stunTimer -= Time.deltaTime;
 
         if (dashPressed && dashCdTimer <= 0f && !dashing) StartDash();
 
@@ -269,6 +296,8 @@ public class PlayerController : MonoBehaviour
 
     void FixedUpdate()
     {
+        if (rb.isKinematic) return;
+
         float dt = Time.fixedDeltaTime;
 
         var v = rb.linearVelocity;
@@ -276,6 +305,40 @@ public class PlayerController : MonoBehaviour
         velY = v.y;
 
         Probe();
+
+        if (pushTimer > 0f)
+        {
+            if (hasPendingPush)
+            {
+                if (pushInitialVelY > 0f) velY = pushInitialVelY;
+                hasPendingPush = false;
+            }
+
+            if (BlockedAhead(pushDirection))
+            {
+                velX = 0f;
+                pushTimer = 0f;
+            }
+            else
+            {
+                float prevProgress = 1f - Mathf.Clamp01(pushTimer / pushDurationTotal);
+                pushTimer = Mathf.Max(0f, pushTimer - dt);
+                float nextProgress = 1f - Mathf.Clamp01(pushTimer / pushDurationTotal);
+
+                // Quadratic ease-out whose discrete step differences sum to pushTargetDistance.
+                float prevEase = 1f - (1f - prevProgress) * (1f - prevProgress);
+                float nextEase = 1f - (1f - nextProgress) * (1f - nextProgress);
+                float stepDist = pushTargetDistance * (nextEase - prevEase);
+
+                velX = dt > 0.0001f ? pushDirection * (stepDist / dt) : 0f;
+                if (pushTimer <= 0f) velX = 0f;
+            }
+
+            TickGravity(dt);
+            rb.linearVelocity = new Vector3(velX, velY, 0f);
+            ResolveState();
+            return;
+        }
 
         if (hasPendingKnockback)
         {
