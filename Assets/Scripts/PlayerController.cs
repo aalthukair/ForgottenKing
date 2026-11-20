@@ -305,6 +305,7 @@ public class PlayerController : MonoBehaviour
         velY = v.y;
 
         Probe();
+        UpdateOneWayPlatforms();
 
         if (pushTimer > 0f)
         {
@@ -540,6 +541,22 @@ public class PlayerController : MonoBehaviour
     {
         if (jumpBufferCounter <= 0f) return;
 
+        // Platform drop-through: Crouch + Jump while grounded on a OneWayPlatform
+        if (grounded && crouchHeld)
+        {
+            OneWayPlatform plat = GetStandingOneWayPlatform();
+            if (plat != null)
+            {
+                plat.DropThrough(box, 0.45f);
+                velY = -3.5f;
+                jumpBufferCounter = 0f;
+                coyoteCounter = 0f;
+                grounded = false;
+                sliding = false;
+                return;
+            }
+        }
+
         // Coyote wins over a wall: having just run off a ledge that happens to sit
         // beside a wall should still give the ordinary jump.
         if (coyoteCounter <= 0f)
@@ -563,6 +580,34 @@ public class PlayerController : MonoBehaviour
         sliding = false;
         if (anim != null) anim.SetTrigger(H_Jump);
         if (audioFX != null) audioFX.PlayJump(isDashJump);
+    }
+
+    OneWayPlatform GetStandingOneWayPlatform()
+    {
+        for (int i = 0; i < groundHits.Length; i++)
+        {
+            if (groundHits[i].collider != null)
+            {
+                var plat = groundHits[i].collider.GetComponent<OneWayPlatform>();
+                if (plat != null) return plat;
+            }
+        }
+        if (box != null)
+        {
+            return OneWayPlatform.GetPlatformUnder(transform.position, 1.5f);
+        }
+        return null;
+    }
+
+    void UpdateOneWayPlatforms()
+    {
+        if (box == null) return;
+        float vy = velY;
+        for (int i = 0; i < OneWayPlatform.ActivePlatforms.Count; i++)
+        {
+            var p = OneWayPlatform.ActivePlatforms[i];
+            if (p != null) p.UpdatePassThrough(box, vy);
+        }
     }
 
     void TickGravity(float dt)

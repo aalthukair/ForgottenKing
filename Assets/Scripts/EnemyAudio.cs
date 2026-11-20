@@ -235,6 +235,8 @@ public class EnemyAudio : MonoBehaviour
 
     public void PlayDeath()
     {
+        if (deathClip == null)
+            deathClip = ProceduralSFX.CreateClip("Enemy_Death", ProceduralSFX.EnemyDeath());
         PlayOneShot(deathClip, 1f, 1f);
     }
 

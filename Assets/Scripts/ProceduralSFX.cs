@@ -1090,43 +1090,129 @@ public static class ProceduralSFX
 
     public static float[] EnemyDeath()
     {
-        int len = Mathf.RoundToInt(0.85f * SampleRate);
+        // Visceral lethal execution: sharp razor blade cleave, violent bone fracture & crunch,
+        // wet tissue tearing, squelch pop, and arterial mist dissipation.
+        int len = Mathf.RoundToInt(0.72f * SampleRate);
         float[] b = new float[len];
-        var rng = new Rng(4747u);
-        var svf = new SvFilter();
-        float vPhase = 0f, p1 = 0f, p2 = 0f;
+        var rng = new Rng(7391u);
+
+        var svfCleave = new SvFilter();
+        var svfBone = new SvFilter();
+        var svfFlesh = new SvFilter();
+        var svfSpray = new SvFilter();
+
+        float subPhase = 0f;
+        float squelchPhase = 0f;
 
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
-            float lp, bp, hp;
-            // Defeated death cry (0.0s - 0.44s)
-            float cry = VocalGrunt(t, 0.44f, 136f, 68f, 490f, 1020f, ref vPhase, ref rng);
+            float n = rng.Noise();
 
-            // Weapon dropping to floor at t=0.26s
-            float weaponDrop = 0f;
-            if (t > 0.26f)
+            // 1. Heavy Sub-Bass Kill Punch (0.00s - 0.28s)
+            float subPitch = Mathf.Lerp(190f, 36f, Mathf.Clamp01(t / 0.12f));
+            subPhase += subPitch / SampleRate;
+            float sub = Mathf.Sin(subPhase * Mathf.PI * 2f) * EnvAD(t, 0.0006f, 0.26f, 1.9f);
+
+            // 2. Razor Blade Cleave & High-Speed Slice Transient (0.00s - 0.18s)
+            float cleaveCut = Mathf.Lerp(5400f, 1200f, Mathf.Clamp01(t / 0.18f));
+            svfCleave.Step(n, cleaveCut, 2.6f, out _, out float bpC, out float hpC);
+            float cleaveNoise = (bpC * 0.70f + hpC * 0.45f) * EnvAD(t, 0.0008f, 0.15f, 1.8f);
+
+            // Metallic blade edge bite ring (instant high friction)
+            float bladeBite = (Mathf.Sin(t * 3180f * Mathf.PI * 2f) * 0.6f +
+                               Mathf.Sin(t * 4750f * Mathf.PI * 2f) * 0.4f)
+                              * EnvAD(t, 0.0004f, 0.045f, 2.5f) * 0.22f;
+
+            // 3. Brutal Bone Fracture Snaps & Crunchy Marrow Breakage
+            // Snap 1: Primary structural bone fracture at t = 0.004s
+            float tSnap1 = t - 0.004f;
+            float snap1 = 0f;
+            if (tSnap1 >= 0f)
             {
-                float tw = t - 0.26f;
-                weaponDrop = (Mathf.Sin(tw * 2340f * Mathf.PI * 2f) + 0.7f * Mathf.Sin(tw * 3680f * Mathf.PI * 2f))
-                             * (EnvAD(tw, 0.001f, 0.14f, 2.5f) + 0.45f * EnvAD(tw - 0.07f, 0.001f, 0.11f, 2.8f)) * 0.25f;
+                float env1 = EnvAD(tSnap1, 0.0002f, 0.018f, 3.0f);
+                snap1 = (Mathf.Sin(tSnap1 * 1680f * Mathf.PI * 2f) * 0.65f +
+                         Mathf.Sin(tSnap1 * 2450f * Mathf.PI * 2f) * 0.85f +
+                         Mathf.Sin(tSnap1 * 3720f * Mathf.PI * 2f) * 0.70f +
+                         Mathf.Sin(tSnap1 * 5100f * Mathf.PI * 2f) * 0.45f) * env1;
             }
 
-            // Limp body collapse into dirt at t=0.38s
-            float bodyFall = 0f;
-            if (t > 0.38f)
+            // Snap 2: Deep bone / vertebrae snap at t = 0.022s
+            float tSnap2 = t - 0.022f;
+            float snap2 = 0f;
+            if (tSnap2 >= 0f)
             {
-                float tb = t - 0.38f;
-                p1 += Mathf.Lerp(110f, 30f, Mathf.Clamp01(tb / 0.14f)) / SampleRate;
-                p2 += Mathf.Lerp(85f, 28f, Mathf.Clamp01(tb / 0.20f)) / SampleRate;
-                float thud = (Mathf.Sin(p1 * Mathf.PI * 2f) + 0.5f * Mathf.Sin(p2 * Mathf.PI * 2f)) * EnvAD(tb, 0.004f, 0.32f, 2.0f);
-                svf.Step(rng.Noise(), Mathf.Lerp(1500f, 380f, tb / 0.40f), 1.5f, out lp, out bp, out hp);
-                bodyFall = thud * 0.65f + bp * EnvAD(tb, 0.008f, 0.36f, 1.8f) * 0.55f;
+                float env2 = EnvAD(tSnap2, 0.0003f, 0.026f, 2.8f);
+                snap2 = (Mathf.Sin(tSnap2 * 1380f * Mathf.PI * 2f) * 0.75f +
+                         Mathf.Sin(tSnap2 * 2150f * Mathf.PI * 2f) * 0.80f +
+                         Mathf.Sin(tSnap2 * 3420f * Mathf.PI * 2f) * 0.60f) * env2;
             }
 
-            b[i] = cry * 0.7f + weaponDrop + bodyFall * 0.85f;
+            // Snap 3: Final rib/bone splinter crack at t = 0.046s
+            float tSnap3 = t - 0.046f;
+            float snap3 = 0f;
+            if (tSnap3 >= 0f)
+            {
+                float env3 = EnvAD(tSnap3, 0.0004f, 0.024f, 3.2f);
+                snap3 = (Mathf.Sin(tSnap3 * 1890f * Mathf.PI * 2f) * 0.70f +
+                         Mathf.Sin(tSnap3 * 3080f * Mathf.PI * 2f) * 0.65f) * env3;
+            }
+
+            // Low-Mid Dense Bone Crunch & Marrow Grate (0.005s - 0.15s)
+            float boneCut = Mathf.Lerp(950f, 240f, Mathf.Clamp01((t - 0.005f) / 0.14f));
+            svfBone.Step(n, boneCut, 3.0f, out _, out float bpB, out _);
+            float crunchGrate = 1.0f + 0.65f * Mathf.Sin(t * 135f * Mathf.PI * 2f);
+            float boneCrunch = bpB * crunchGrate * EnvAD(t - 0.005f, 0.002f, 0.13f, 1.9f);
+
+            // 4. Visceral Wet Flesh Shearing & Gore Squelch (0.01s - 0.35s)
+            float fleshCut = Mathf.Lerp(1600f, 400f, Mathf.Clamp01(t / 0.24f));
+            svfFlesh.Step(n, fleshCut, 2.0f, out float lpF, out float bpF, out _);
+            float wetFlutter = 1.0f + 0.5f * Mathf.Sin(t * 190f * Mathf.PI * 2f) * Mathf.Cos(t * 53f * Mathf.PI * 2f);
+            float fleshTear = (bpF * 0.75f + lpF * 0.35f) * wetFlutter * EnvAD(t, 0.004f, 0.22f, 1.7f);
+
+            // Viscous Gore Squelch Pop
+            float squelch = 0f;
+            if (t >= 0.015f)
+            {
+                float squelchPitch = Mathf.Lerp(380f, 90f, Mathf.Clamp01((t - 0.015f) / 0.10f));
+                squelchPhase += squelchPitch / SampleRate;
+                float rawSquelch = Mathf.Sin(squelchPhase * Mathf.PI * 2f) * EnvAD(t - 0.015f, 0.002f, 0.16f, 2.1f);
+                squelch = Mathf.Atan(rawSquelch * 2.8f) * 0.55f;
+            }
+
+            // Visceral Micro-Droplets / Wet Spatter
+            float droplets = 0f;
+            float[] dTimes = { 0.038f, 0.078f, 0.135f, 0.195f };
+            float[] dPitches = { 950f, 720f, 860f, 620f };
+            for (int k = 0; k < dTimes.Length; k++)
+            {
+                float td = t - dTimes[k];
+                if (td >= 0f && td < 0.025f)
+                {
+                    float dPitch = Mathf.Lerp(dPitches[k], 300f, td / 0.025f);
+                    droplets += Mathf.Sin(td * dPitch * Mathf.PI * 2f) * EnvAD(td, 0.0005f, 0.020f, 2.5f) * 0.35f;
+                }
+            }
+
+            // 5. Arterial Spray / Blood Mist Dissipation (0.08s - 0.65s)
+            float sprayCut = Mathf.Lerp(3400f, 1800f, Mathf.Clamp01((t - 0.08f) / 0.50f));
+            svfSpray.Step(n, sprayCut, 1.5f, out _, out float bpS, out float hpS);
+            float spray = (bpS * 0.65f + hpS * 0.45f) * EnvAD(t - 0.08f, 0.025f, 0.42f, 2.2f);
+
+            // Master Sum & Soft Saturation
+            float sum = sub * 0.80f +
+                        (cleaveNoise * 0.75f + bladeBite * 0.45f) +
+                        (snap1 + snap2 + snap3) * 0.78f +
+                        boneCrunch * 0.85f +
+                        fleshTear * 0.72f +
+                        squelch * 0.65f +
+                        droplets * 0.45f +
+                        spray * 0.38f;
+
+            b[i] = Mathf.Atan(sum * 1.4f) / 1.15f;
         }
-        NormalizeAndFade(b, 0.92f);
+
+        NormalizeAndFade(b, 0.94f, 0.0015f, 0.035f);
         return b;
     }
 

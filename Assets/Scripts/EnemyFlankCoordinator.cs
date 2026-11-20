@@ -66,6 +66,26 @@ public class EnemyFlankCoordinator : MonoBehaviour
             return;
         }
         instance = this;
+        EnsureArenaPlatforms();
+    }
+
+    void EnsureArenaPlatforms()
+    {
+        var arenaPlatformsRoot = GameObject.Find("ArenaPlatforms");
+        if (arenaPlatformsRoot != null)
+        {
+            foreach (Transform child in arenaPlatformsRoot.transform)
+            {
+                if (child.name.ToLower().Contains("bottom") || child.name.ToLower().Contains("floor"))
+                    continue;
+
+                var c = child.GetComponent<Collider>();
+                if (c != null && child.GetComponent<OneWayPlatform>() == null)
+                {
+                    child.gameObject.AddComponent<OneWayPlatform>();
+                }
+            }
+        }
     }
 
     void OnDestroy()
@@ -270,6 +290,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
             float penalty = 0f;
             if (!ai.IsGrounded) penalty += 100f;
             if (ai.IsAttackingOrStunned) penalty += 200f;
+            if (cachedPlayer != null)
+            {
+                float dy = Mathf.Abs(ai.transform.position.y - cachedPlayer.position.y);
+                if (dy > 2.2f) penalty += dy * 25f;
+            }
             float score = dist + penalty;
             if (score < bestScore)
             {
@@ -284,12 +309,24 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (sideList.Count == 0) return;
 
-        // Sort closest-to-player first so the nearest enemy takes slot 0 (vanguard).
+        // Sort closest-to-player first so the nearest enemy on the player's vertical tier takes slot 0 (vanguard).
         sideList.Sort((a, b) =>
         {
             float da = Mathf.Abs(a.transform.position.x - playerPos.x);
             float db = Mathf.Abs(b.transform.position.x - playerPos.x);
-            return da.CompareTo(db);
+
+            float dya = Mathf.Abs(a.transform.position.y - playerPos.y);
+            float dyb = Mathf.Abs(b.transform.position.y - playerPos.y);
+
+            // Tier penalty: enemies on different vertical tiers (> 2.2m) get heavily penalized so
+            // grounded enemies near the player take frontline melee slots first.
+            float tierA = dya > 2.2f ? dya * 10f + 50f : 0f;
+            float tierB = dyb > 2.2f ? dyb * 10f + 50f : 0f;
+
+            float scoreA = da + tierA;
+            float scoreB = db + tierB;
+
+            return scoreA.CompareTo(scoreB);
         });
 
         // Clamp maximum distance on this side if a wall is nearby.

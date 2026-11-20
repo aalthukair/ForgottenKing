@@ -68,12 +68,23 @@ public class EnemyAI : MonoBehaviour
     public float groundCastLift = 0.10f;
     [Range(0f, 1f)] public float minGroundNormalY = 0.5f;
 
+    [Header("Platform Navigation")]
+    [Tooltip("Minimum vertical elevation difference to trigger a jump toward an elevated platform or target.")]
+    public float minJumpElevation = 1.2f;
+    [Tooltip("Maximum vertical elevation difference the enemy can jump to reach a platform.")]
+    public float maxJumpElevation = 10.5f;
+    [Tooltip("Minimum vertical drop to consider dropping down from an elevated platform.")]
+    public float minDropElevation = 1.5f;
+
     Enemy enemy;
     Rigidbody rb;
     BoxCollider box;
     Animator anim;
     PlayerCombat target;
     TimeWarp targetWarp;
+    OneWayPlatform currentPlatform;
+    Collider currentGroundCollider;
+    float platformDropCooldownTimer;
 
     bool grounded = true;
     public bool IsGrounded => grounded;
@@ -140,6 +151,7 @@ public class EnemyAI : MonoBehaviour
         if (dashCooldownTimer > 0f) dashCooldownTimer -= Time.deltaTime;
         if (attack1CooldownTimer > 0f) attack1CooldownTimer -= Time.deltaTime;
         if (attack2CooldownTimer > 0f) attack2CooldownTimer -= Time.deltaTime;
+        if (platformDropCooldownTimer > 0f) platformDropCooldownTimer -= Time.deltaTime;
 
         if (anim != null)
         {
@@ -157,6 +169,7 @@ public class EnemyAI : MonoBehaviour
             return;
         }
 
+        UpdatePlatformPassThrough();
         UpdateGrounded();
 
         if (!grounded && extraGravity > 0f)
@@ -205,9 +218,15 @@ public class EnemyAI : MonoBehaviour
                         jumpAttackLaunched = true;
                         grounded = false;
                         float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
-                        float flightTime = Mathf.Max(0.35f, (2f * jumpVelocity) / Mathf.Max(gravity, 1f));
+                        float launchVy = jumpVelocity;
+                        if (dy > 0.5f)
+                        {
+                            float neededVy = Mathf.Sqrt(2f * gravity * (dy + 0.85f));
+                            launchVy = Mathf.Max(launchVy, neededVy);
+                        }
+                        float flightTime = Mathf.Max(0.35f, (2f * launchVy) / Mathf.Max(gravity, 1f));
                         float vx = Mathf.Clamp(dx / flightTime, -dashSpeed, dashSpeed);
-                        rb.linearVelocity = new Vector2(vx, jumpVelocity);
+                        rb.linearVelocity = new Vector2(vx, launchVy);
                     }
                     else
                     {
@@ -255,7 +274,7 @@ public class EnemyAI : MonoBehaviour
         // Grounded decisions
         if (mainAttackIsJumpOnPlayer)
         {
-            if (absDx <= jumpAttackMaxRange && Mathf.Abs(dy) <= 4.0f)
+            if (absDx <= jumpAttackMaxRange && dy >= -8.0f && dy <= maxJumpElevation)
             {
                 BrakeHorizontal();
                 if (!playerExecutingTeleport && attack2CooldownTimer <= 0f)
@@ -265,6 +284,10 @@ public class EnemyAI : MonoBehaviour
                     jumpAttackLaunched = false;
                     enemy.Attack(1);
                 }
+            }
+            else if (dy < -minDropElevation && currentPlatform != null)
+            {
+                DropThroughPlatform();
             }
             else
             {
@@ -287,12 +310,27 @@ public class EnemyAI : MonoBehaviour
 
         int currentSide = transform.position.x < target.transform.position.x ? -1 : 1;
 
+        // Platform navigation: jump toward elevated platform/target
+        if (dy > minJumpElevation && dy <= maxJumpElevation && dashCooldownTimer <= 0f && absDx <= flankJumpRange + 5f)
+        {
+            JumpToPlatform(targetX, dy);
+            return;
+        }
+
+        // Platform navigation: drop down through platform toward lower target
+        if (dy < -minDropElevation && currentPlatform != null)
+        {
+            DropThroughPlatform();
+            return;
+        }
+
         if (currentSide != assignedSide)
         {
-            // Assigned to the opposite side of the player: vault over when in range,
+            // Assigned to the opposite side of the player: vault over when in range and level,
             // otherwise close distance or take an opportunistic swing if right in front.
             bool canVault = absDx <= flankJumpRange &&
                             dashCooldownTimer <= 0f &&
+                            Mathf.Abs(dy) <= 2.2f &&
                             (coordinator == null || coordinator.HasSideClearance(target.transform.position, assignedSide, meleeHoldDist + 0.4f));
 
             if (canVault)
@@ -349,7 +387,16 @@ public class EnemyAI : MonoBehaviour
         }
         else if (absDistToSlot <= 0.35f && Mathf.Abs(sep) < 0.1f)
         {
-            BrakeHorizontal();
+            // If target is far below and on a solid ledge without one-way drop-through,
+            // walk towards the ledge to drop down rather than braking in place forever.
+            if (dy < -minDropElevation)
+            {
+                MoveHorizontalToward(dir * walkSpeed);
+            }
+            else
+            {
+                BrakeHorizontal();
+            }
         }
         else
         {
@@ -357,6 +404,47 @@ public class EnemyAI : MonoBehaviour
             float desiredDir = absDistToSlot > 0.35f ? Mathf.Sign(distToSlot) : 0f;
             float desiredVx = Mathf.Clamp(desiredDir * walkSpeed + sep, -walkSpeed, walkSpeed);
             MoveHorizontalToward(desiredVx);
+        }
+    }
+
+    void JumpToPlatform(float destX, float elevDy)
+    {
+        dashTimer = dashDuration;
+        dashCooldownTimer = dashCooldown;
+        airAttackTriggered = false;
+        grounded = false;
+
+        float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
+        float targetHeight = Mathf.Max(1.5f, elevDy + 0.85f);
+        float reqVy = Mathf.Sqrt(2f * gravity * targetHeight);
+        float tApex = reqVy / gravity;
+
+        float reqVx = Mathf.Clamp((destX - transform.position.x) / tApex, -dashSpeed, dashSpeed);
+        rb.linearVelocity = new Vector2(reqVx, reqVy);
+    }
+
+    void DropThroughPlatform()
+    {
+        if (currentPlatform != null && platformDropCooldownTimer <= 0f)
+        {
+            currentPlatform.DropThrough(box, 0.45f);
+            platformDropCooldownTimer = 0.5f;
+            dashCooldownTimer = Mathf.Max(dashCooldownTimer, 0.35f);
+            grounded = false;
+            var v = rb.linearVelocity;
+            v.y = -2.5f;
+            rb.linearVelocity = v;
+        }
+    }
+
+    void UpdatePlatformPassThrough()
+    {
+        if (box == null) return;
+        float vy = rb.linearVelocity.y;
+        for (int i = 0; i < OneWayPlatform.ActivePlatforms.Count; i++)
+        {
+            var p = OneWayPlatform.ActivePlatforms[i];
+            if (p != null) p.UpdatePassThrough(box, vy);
         }
     }
 
@@ -388,6 +476,8 @@ public class EnemyAI : MonoBehaviour
         if (box == null)
         {
             grounded = false;
+            currentPlatform = null;
+            currentGroundCollider = null;
             return;
         }
 
@@ -400,11 +490,23 @@ public class EnemyAI : MonoBehaviour
         {
             bool wasGrounded = grounded;
             grounded = hit.normal.y >= minGroundNormalY && rb.linearVelocity.y <= 0.5f;
-            if (grounded && !wasGrounded) airAttackTriggered = false;
+            if (grounded)
+            {
+                currentGroundCollider = hit.collider;
+                currentPlatform = hit.collider != null ? hit.collider.GetComponent<OneWayPlatform>() : null;
+                if (!wasGrounded) airAttackTriggered = false;
+            }
+            else
+            {
+                currentGroundCollider = null;
+                currentPlatform = null;
+            }
         }
         else
         {
             grounded = false;
+            currentGroundCollider = null;
+            currentPlatform = null;
         }
     }
 }
