@@ -44,6 +44,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     public bool dead;
 
     PlayerController controller;
+    PlayerAudio audioFX;
     TimeWarp warp;
     Animator anim;
     Camera cam;
@@ -69,6 +70,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     void Awake()
     {
         controller = GetComponent<PlayerController>();
+        audioFX = GetComponent<PlayerAudio>();
         warp = GetComponent<TimeWarp>();
         anim = GetComponentInChildren<Animator>();
         cam = Camera.main;
@@ -157,15 +159,17 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     {
         FaceMouse();   // only ever called between swings, so facing cannot flip mid-attack
 
-        anim.SetInteger(H_AttackIndex, comboIndex);
+        int currentSwing = comboIndex;
+        anim.SetInteger(H_AttackIndex, currentSwing);
         anim.SetTrigger(H_Attack);
 
-        attackTimer = swingDurations[Mathf.Clamp(comboIndex, 0, swingDurations.Length - 1)];
+        attackTimer = swingDurations[Mathf.Clamp(currentSwing, 0, swingDurations.Length - 1)];
         comboTimer = 0f;
         comboIndex = (comboIndex + 1) % Mathf.Max(1, comboLength);
 
         int dir = controller != null ? controller.Facing : 1;
         FXKit.Swipe(transform.position + new Vector3(dir * 1.3f, -1.6f, 0f), dir);
+        if (audioFX != null) audioFX.PlayAttackSwing(currentSwing);
 
         if (controller != null) controller.IsAttacking = true;
     }
@@ -242,10 +246,12 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             if (anim != null) anim.SetBool(H_IsDead, true);
             if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
             if (controller != null) controller.ApplyStun(999f, Vector2.zero);
+            if (audioFX != null) audioFX.PlayDeath();
             return;
         }
 
         if (anim != null) anim.SetTrigger(H_Hit);
+        if (audioFX != null) audioFX.PlayHurt();
         if (controller != null)
             controller.ApplyStun(hitStunTime, new Vector2(push * hitKnockback, hitKnockback * 0.35f));
     }

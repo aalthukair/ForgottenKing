@@ -66,7 +66,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ed7887882c615af47901477d611bcbd1, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AttackHitbox
-  damage: 12
+  damage: 1
   knockback: 7
   critMultiplier: 2
   canCritFromBehind: 0
@@ -88,6 +88,9 @@ GameObject:
   - component: {fileID: 4278422033295030819}
   - component: {fileID: 6845927645586834495}
   - component: {fileID: 1905281481916078630}
+  - component: {fileID: 1905281481916078631}
+  - component: {fileID: 1905281481916078632}
+  - component: {fileID: 1905281481916078633}
   m_Layer: 9
   m_Name: Enemy
   m_TagString: Enemy
@@ -264,6 +267,167 @@ MonoBehaviour:
   deathAnimTime: 0.6
   attackHitbox: {fileID: 3287710996752868359}
   attackCount: 2
+  attack1Damage: 1
+  attack2Damage: 12
+  attack1Knockback: 3
+  attack2Knockback: 5
   flipWithScale: 1
   health: 0
   dead: 0
+--- !u!114 &1905281481916078633
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4f8b2c1d9e3a47b69c1d2e3f4a5b6c7d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAI
+  aggroRange: 24
+  farRange: 7.5
+  meleeRange: 2.6
+  walkSpeed: 4.2
+  walkAccel: 28
+  jumpVelocity: 12.5
+  dashSpeed: 14
+  dashDuration: 0.42
+  dashCooldown: 1.6
+  extraGravity: 22
+  attack1Cooldown: 1.1
+  attack2Cooldown: 1.5
+  jumpAttackRange: 4.8
+  groundMask:
+    serializedVersion: 2
+    m_Bits: 192
+  groundCheckDist: 0.12
+  groundCastLift: 0.1
+  minGroundNormalY: 0.5
+--- !u!82 &1905281481916078631
+AudioSource:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  serializedVersion: 4
+  OutputAudioMixerGroup: {fileID: 0}
+  m_audioClip: {fileID: 0}
+  m_Resource: {fileID: 0}
+  m_PlayOnAwake: 0
+  m_Volume: 0.85
+  m_Pitch: 1
+  Loop: 0
+  Mute: 0
+  Spatialize: 0
+  SpatializePostEffects: 0
+  Priority: 128
+  DopplerLevel: 1
+  MinDistance: 4
+  MaxDistance: 32
+  Pan2D: 0
+  rolloffMode: 1
+  BypassEffects: 0
+  BypassListenerEffects: 0
+  BypassReverbZones: 0
+  rolloffCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    - serializedVersion: 3
+      time: 1
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  panLevelCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0.6
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  spreadCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  reverbZoneMixCustomCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0.33333334
+      outWeight: 0.33333334
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+--- !u!114 &1905281481916078632
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a6bce0a56cd58c3499e8f684707d0bdb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyAudio
+  footstepClips:
+  - {fileID: 8300000, guid: b2000000000000000000000000000001, type: 3}
+  - {fileID: 8300000, guid: b2000000000000000000000000000002, type: 3}
+  markedLoopClip: {fileID: 8300000, guid: b2000000000000000000000000000003, type: 3}
+  attack1SwingClip: {fileID: 8300000, guid: b2000000000000000000000000000004, type: 3}
+  attack2SwingClip: {fileID: 8300000, guid: b2000000000000000000000000000005, type: 3}
+  weaponHitClip: {fileID: 8300000, guid: b2000000000000000000000000000006, type: 3}
+  takeHitClip: {fileID: 8300000, guid: b2000000000000000000000000000007, type: 3}
+  deathClip: {fileID: 8300000, guid: b2000000000000000000000000000008, type: 3}
+  ashDecayLoopClip: {fileID: 8300000, guid: b2000000000000000000000000000009, type: 3}
+  vaporizeClip: {fileID: 8300000, guid: b2000000000000000000000000000010, type: 3}
+  masterVolume: 0.85
+  spatialBlend: 0.6
+  minDistance: 4
+  maxDistance: 32
+  stepInterval: 0.3
+  pitchJitter: 0.07

@@ -67,7 +67,7 @@ public static class ProceduralSFX
             state ^= state << 5;
             return (state & 0x00FFFFFF) / (float)0x01000000;
         }
-        public float Noise() => NextFloat() * 2f - 1f;
+        public float Noise() { return NextFloat() * 2f - 1f; }
     }
 
     struct SvFilter
@@ -169,13 +169,14 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float bp, lp, hp;
             // Boot thud
             float freq = Mathf.Lerp(120f * pitchMult, 42f * pitchMult, Mathf.Clamp01(t / 0.055f));
             thudPhase += freq / SampleRate;
             float thud = Mathf.Sin(thudPhase * Mathf.PI * 2f) * EnvAD(t, 0.002f, 0.065f, 2.2f);
 
             // Dirt/gravel crunch
-            svf.Step(rng.Noise(), Mathf.Lerp(1900f, 650f, t / 0.14f) * pitchMult, 1.6f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(1900f, 650f, t / 0.14f) * pitchMult, 1.6f, out lp, out bp, out hp);
             float grit = bp * EnvAD(t, 0.003f, 0.095f, 1.8f);
 
             // Subtle chainmail clink
@@ -199,7 +200,8 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
-            svf.Step(rng.Noise(), 680f * pitchMult, 1.1f, out float lp, out float bp, out _);
+            float lp, bp, hp;
+            svf.Step(rng.Noise(), 680f * pitchMult, 1.1f, out lp, out bp, out hp);
             float scuff = (lp * 0.6f + bp * 0.4f) * EnvAD(t, 0.01f, 0.095f, 1.7f);
             float softThud = Mathf.Sin(t * 68f * pitchMult * Mathf.PI * 2f) * EnvAD(t, 0.004f, 0.045f, 2.5f);
             b[i] = scuff * 0.65f + softThud * 0.35f;
@@ -219,6 +221,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Boot push-off
             float f = Mathf.Lerp(85f, 210f, Mathf.Clamp01(t / 0.12f));
             phase += f / SampleRate;
@@ -226,7 +229,7 @@ public static class ProceduralSFX
 
             // Cloth / upward air whoosh
             float cut = Mathf.Lerp(350f, 1750f, Mathf.Clamp01(t / 0.18f));
-            svf.Step(rng.Noise(), cut, 2.1f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 2.1f, out lp, out bp, out hp);
             float whoosh = bp * EnvAD(t, 0.018f, 0.19f, 1.6f);
 
             // Subtle effort breath
@@ -249,6 +252,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             p1 += Mathf.Lerp(115f, 45f, Mathf.Clamp01(t / 0.06f)) / SampleRate;
             float heel = Mathf.Sin(p1 * Mathf.PI * 2f) * EnvAD(t, 0.002f, 0.07f, 2.2f);
 
@@ -260,7 +264,7 @@ public static class ProceduralSFX
                 toe = Mathf.Sin(p2 * Mathf.PI * 2f) * EnvAD(t2, 0.002f, 0.075f, 2.2f) * 0.8f;
             }
 
-            svf.Step(rng.Noise(), 900f, 1.3f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), 900f, 1.3f, out lp, out bp, out hp);
             float dust = bp * EnvAD(t, 0.005f, 0.13f, 1.9f);
 
             b[i] = (heel + toe) * 0.55f + dust * 0.45f;
@@ -280,13 +284,14 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Heavy ground thud
             float f = Mathf.Lerp(155f, 30f, Mathf.Clamp01(t / 0.14f));
             p += f / SampleRate;
             float thud = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.002f, 0.22f, 2.0f);
 
             // Gravel crunch burst
-            svf.Step(rng.Noise(), Mathf.Lerp(2600f, 480f, t / 0.30f), 1.4f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(2600f, 480f, t / 0.30f), 1.4f, out lp, out bp, out hp);
             float crunch = bp * EnvAD(t, 0.003f, 0.26f, 1.7f);
 
             // Armor plate rattle
@@ -311,9 +316,10 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.28f;
+            float lp, bp, hp;
             // Fast air displacement burst
             float cutoff = Mathf.Lerp(2400f, 280f, Mathf.Pow(u, 0.65f));
-            svf.Step(rng.Noise(), cutoff, 2.8f, out _, out float bp, out float hp);
+            svf.Step(rng.Noise(), cutoff, 2.8f, out lp, out bp, out hp);
             float wind = (bp * 0.8f + hp * 0.25f) * EnvAD(t, 0.012f, 0.25f, 1.6f);
 
             // Shadow sub-whoosh
@@ -337,6 +343,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Shoulder tuck thud
             p1 += Mathf.Lerp(110f, 45f, Mathf.Clamp01(t / 0.09f)) / SampleRate;
             float shoulder = Mathf.Sin(p1 * Mathf.PI * 2f) * EnvAD(t, 0.005f, 0.12f, 2.0f);
@@ -352,7 +359,7 @@ public static class ProceduralSFX
 
             // Rolling dirt friction scrape
             float scrapeCut = 550f + 950f * Mathf.Sin(Mathf.Clamp01(t / 0.30f) * Mathf.PI);
-            svf.Step(rng.Noise(), scrapeCut, 1.7f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), scrapeCut, 1.7f, out lp, out bp, out hp);
             float scrape = bp * EnvAD(t, 0.025f, 0.29f, 1.4f);
 
             // Armor clink mid-roll
@@ -375,11 +382,12 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp1, bp2, hp;
             float n = rng.Noise();
             // Granular modulation for gravel friction
             float mod = 0.75f + 0.25f * Mathf.Sin(t * 28f * Mathf.PI * 2f) * Mathf.Cos(t * 43f * Mathf.PI * 2f);
-            svf1.Step(n, 950f + 250f * mod, 1.9f, out _, out float bp1, out _);
-            svf2.Step(n, 2400f, 2.2f, out _, out float bp2, out _);
+            svf1.Step(n, 950f + 250f * mod, 1.9f, out lp, out bp1, out hp);
+            svf2.Step(n, 2400f, 2.2f, out lp, out bp2, out hp);
             b[i] = (bp1 * 0.65f + bp2 * 0.35f) * mod;
         }
         MakeSeamlessLoop(b, 0.72f, 0.08f);
@@ -397,13 +405,14 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Hard wall boot kick
             kickP += Mathf.Lerp(195f, 52f, Mathf.Clamp01(t / 0.065f)) / SampleRate;
             float kick = Mathf.Sin(kickP * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.08f, 2.3f);
 
             // Stone grit click + upward spring whoosh
             float cut = t < 0.03f ? 2800f : Mathf.Lerp(450f, 2100f, Mathf.Clamp01((t - 0.03f) / 0.20f));
-            svf.Step(rng.Noise(), cut, 2.3f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 2.3f, out lp, out bp, out hp);
             float whoosh = bp * (EnvAD(t, 0.001f, 0.04f, 2.0f) * 0.7f + EnvAD(t - 0.02f, 0.015f, 0.22f, 1.5f));
 
             float grunt = VocalGrunt(t - 0.015f, 0.12f, 160f, 195f, 700f, 1450f, ref vPhase, ref rng) * 0.28f;
@@ -425,13 +434,14 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.32f;
+            float lp, bp, hp;
             // Explosive momentum launch punch
             p += Mathf.Lerp(105f, 240f, Mathf.Pow(u, 0.6f)) / SampleRate;
             float launch = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.005f, 0.22f, 1.8f);
 
             // High-velocity wind burst
             float cut = Mathf.Lerp(500f, 2650f, Mathf.Sin(u * Mathf.PI));
-            svf.Step(rng.Noise(), cut, 2.6f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 2.6f, out lp, out bp, out hp);
             float rush = bp * EnvAD(t, 0.012f, 0.28f, 1.5f);
 
             // Speed shimmer harmonic
@@ -454,10 +464,11 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.24f;
+            float lp, bp, hp;
             // Fast blade arc cutting air
             float arc = Mathf.Sin(Mathf.Pow(u, 0.7f) * Mathf.PI);
             float cutoff = 320f + 1650f * arc;
-            svf.Step(rng.Noise(), cutoff, 3.4f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cutoff, 3.4f, out lp, out bp, out hp);
             float whoosh = bp * EnvAD(t, 0.018f, 0.20f, 1.7f);
 
             // Metallic blade edge whistle
@@ -482,10 +493,11 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.32f;
+            float lp, bp, hp;
             // Deeper, wider, heavier blade slash
             float arc = Mathf.Sin(Mathf.Pow(u, 0.65f) * Mathf.PI);
             float cutoff = 220f + 1250f * arc;
-            svf.Step(rng.Noise(), cutoff, 3.0f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cutoff, 3.0f, out lp, out bp, out hp);
             float whoosh = bp * EnvAD(t, 0.025f, 0.27f, 1.5f);
 
             subP += (150f + 90f * arc) / SampleRate;
@@ -511,12 +523,13 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Punchy flesh impact transient
             p += Mathf.Lerp(175f, 42f, Mathf.Clamp01(t / 0.08f)) / SampleRate;
             float punch = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.12f, 2.1f);
 
             // Visceral blade cut tear
-            svf.Step(rng.Noise(), Mathf.Lerp(3200f, 750f, t / 0.18f), 2.2f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(3200f, 750f, t / 0.18f), 2.2f, out lp, out bp, out hp);
             float cut = bp * EnvAD(t, 0.002f, 0.15f, 1.9f);
 
             // Steel blade resonance
@@ -540,12 +553,13 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Massive sub-bass thump
             subP += Mathf.Lerp(210f, 28f, Mathf.Clamp01(t / 0.16f)) / SampleRate;
             float sub = Mathf.Sin(subP * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.32f, 1.8f);
 
             // Heavy devastating slash cleave
-            svf.Step(rng.Noise(), Mathf.Lerp(4200f, 550f, t / 0.28f), 2.5f, out _, out float bp, out float hp);
+            svf.Step(rng.Noise(), Mathf.Lerp(4200f, 550f, t / 0.28f), 2.5f, out lp, out bp, out hp);
             float cleave = (bp * 0.75f + hp * 0.35f) * EnvAD(t, 0.001f, 0.24f, 1.7f);
 
             // Ringing metal accent (incommensurate modal frequencies)
@@ -571,12 +585,13 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Blunt armor/flesh thud
             p += Mathf.Lerp(160f, 38f, Mathf.Clamp01(t / 0.10f)) / SampleRate;
             float thud = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.15f, 2.0f);
 
             // Armor hit crunch
-            svf.Step(rng.Noise(), Mathf.Lerp(2200f, 500f, t / 0.20f), 1.8f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(2200f, 500f, t / 0.20f), 1.8f, out lp, out bp, out hp);
             float armorHit = bp * EnvAD(t, 0.002f, 0.14f, 2.0f);
 
             // Knight pain grunt
@@ -599,6 +614,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Lethal strike impact at t=0
             p1 += Mathf.Lerp(180f, 32f, Mathf.Clamp01(t / 0.14f)) / SampleRate;
             float strike = Mathf.Sin(p1 * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.25f, 2.0f);
@@ -613,7 +629,7 @@ public static class ProceduralSFX
                 float tc = t - 0.48f;
                 p2 += Mathf.Lerp(115f, 28f, Mathf.Clamp01(tc / 0.15f)) / SampleRate;
                 float bodyThud = Mathf.Sin(p2 * Mathf.PI * 2f) * EnvAD(tc, 0.004f, 0.32f, 2.0f);
-                svf.Step(rng.Noise(), Mathf.Lerp(1800f, 400f, tc / 0.45f), 1.5f, out _, out float bp, out _);
+                svf.Step(rng.Noise(), Mathf.Lerp(1800f, 400f, tc / 0.45f), 1.5f, out lp, out bp, out hp);
                 float clatter = (Mathf.Sin(tc * 2100f * Mathf.PI * 2f) + 0.7f * Mathf.Sin(tc * 3190f * Mathf.PI * 2f))
                                 * EnvAD(tc, 0.003f, 0.22f, 2.4f) * 0.25f;
                 collapse = bodyThud * 0.75f + bp * EnvAD(tc, 0.005f, 0.35f, 1.8f) * 0.55f + clatter;
@@ -637,6 +653,7 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.55f;
+            float lp, bp, hp;
             // Time dilation pitch-drop sub-bass
             float f = Mathf.Lerp(260f, 34f, Mathf.Pow(u, 0.45f));
             subP += f / SampleRate;
@@ -644,7 +661,7 @@ public static class ProceduralSFX
 
             // Vacuum downward filter sweep
             float cut = Mathf.Lerp(3200f, 140f, Mathf.Pow(u, 0.5f));
-            svf.Step(rng.Noise(), cut, 3.8f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 3.8f, out lp, out bp, out hp);
             float vacuum = bp * EnvAD(t, 0.015f, 0.46f, 1.6f);
 
             // Eerie shadow resonance
@@ -667,6 +684,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Muffled low-frequency atmospheric drone (exact integer cycles over 1.6s: 50Hz = 80 cycles, 75Hz = 120 cycles)
             float drone = Mathf.Sin(t * 50f * Mathf.PI * 2f) * 0.45f
                         + Mathf.Sin(t * 75f * Mathf.PI * 2f) * 0.25f
@@ -677,7 +695,7 @@ public static class ProceduralSFX
             float hb2 = Mathf.Sin(t * 52f * Mathf.PI * 2f) * EnvAD(t - 0.42f, 0.010f, 0.15f, 2.4f) * 0.75f;
 
             // Muffled dark air texture
-            svf.Step(rng.Noise(), 220f + 60f * Mathf.Sin(t * 1.25f * Mathf.PI * 2f), 2.0f, out float lp, out _, out _);
+            svf.Step(rng.Noise(), 220f + 60f * Mathf.Sin(t * 1.25f * Mathf.PI * 2f), 2.0f, out lp, out bp, out hp);
 
             b[i] = drone * 0.55f + (hb1 + hb2) * 0.6f + lp * 0.18f;
         }
@@ -697,6 +715,7 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.38f;
+            float lp, bp, hp;
             // Upward pitch-shift snap back
             float f = Mathf.Lerp(38f, 340f, Mathf.Pow(u, 1.7f));
             p += f / SampleRate;
@@ -704,7 +723,7 @@ public static class ProceduralSFX
 
             // Air release whoosh
             float cut = Mathf.Lerp(180f, 2800f, Mathf.Pow(u, 1.4f));
-            svf.Step(rng.Noise(), cut, 2.8f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 2.8f, out lp, out bp, out hp);
             float release = bp * EnvAD(t, 0.12f, 0.24f, 1.6f);
 
             b[i] = snap * 0.65f + release * 0.7f;
@@ -725,11 +744,12 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.22f;
+            float lp, bp, hp;
             // Ethereal "bamf" shadow displacement
             p += Mathf.Lerp(240f, 55f, Mathf.Pow(u, 0.5f)) / SampleRate;
             float bamf = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.003f, 0.16f, 2.1f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(2600f, 350f, u), 3.2f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(2600f, 350f, u), 3.2f, out lp, out bp, out hp);
             float zip = bp * EnvAD(t, 0.008f, 0.19f, 1.8f);
 
             b[i] = bamf * 0.7f + zip * 0.7f;
@@ -748,8 +768,9 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Spectral dagger etch transient
-            svf.Step(rng.Noise(), Mathf.Lerp(3800f, 1200f, t / 0.12f), 4.0f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(3800f, 1200f, t / 0.12f), 4.0f, out lp, out bp, out hp);
             float etch = bp * EnvAD(t, 0.001f, 0.09f, 2.2f);
 
             // Ominous resonant brand chime
@@ -776,10 +797,11 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.14f;
+            float lp, bp, hp;
             p += Mathf.Lerp(320f, 1200f, u) / SampleRate;
             float streak = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.005f, 0.12f, 1.8f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(800f, 3400f, u), 3.5f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(800f, 3400f, u), 3.5f, out lp, out bp, out hp);
             b[i] = streak * 0.45f + bp * EnvAD(t, 0.004f, 0.13f, 1.6f) * 0.75f;
         }
         NormalizeAndFade(b, 0.88f);
@@ -797,10 +819,11 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             subP += Mathf.Lerp(240f, 30f, Mathf.Clamp01(t / 0.14f)) / SampleRate;
             float sub = Mathf.Sin(subP * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.30f, 1.9f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(4800f, 600f, t / 0.22f), 3.0f, out _, out float bp, out float hp);
+            svf.Step(rng.Noise(), Mathf.Lerp(4800f, 600f, t / 0.22f), 3.0f, out lp, out bp, out hp);
             float slice = (bp * 0.7f + hp * 0.4f) * EnvAD(t, 0.001f, 0.18f, 2.0f);
 
             float steel = (Mathf.Sin(t * 2120f * Mathf.PI * 2f)
@@ -824,13 +847,14 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Ethereal soul vortex hum (integer cycles over 1.0s: 110Hz, 165Hz, 220Hz)
             float mod = Mathf.Sin(t * 3f * Mathf.PI * 2f);
             float hum = Mathf.Sin(t * 110f * Mathf.PI * 2f) * 0.45f
                       + Mathf.Sin(t * 165f * Mathf.PI * 2f + mod * 0.5f) * 0.35f
                       + Mathf.Sin(t * 220f * Mathf.PI * 2f - mod * 0.4f) * 0.25f;
 
-            svf.Step(rng.Noise(), 650f + 220f * mod, 3.2f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), 650f + 220f * mod, 3.2f, out lp, out bp, out hp);
             b[i] = hum * 0.6f + bp * 0.4f;
         }
         MakeSeamlessLoop(b, 0.75f, 0.09f);
@@ -848,6 +872,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Magical intake burst pop
             popP += Mathf.Lerp(95f, 420f, Mathf.Clamp01(t / 0.10f)) / SampleRate;
             float pop = Mathf.Sin(popP * Mathf.PI * 2f) * EnvAD(t, 0.004f, 0.14f, 2.0f);
@@ -858,7 +883,7 @@ public static class ProceduralSFX
                          + 0.50f * Mathf.Sin(t * 1056f * Mathf.PI * 2f))
                          * EnvAD(t - 0.02f, 0.01f, 0.50f, 2.1f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(800f, 3200f, t / 0.25f), 2.8f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(800f, 3200f, t / 0.25f), 2.8f, out lp, out bp, out hp);
             float rush = bp * EnvAD(t, 0.01f, 0.22f, 1.8f);
 
             b[i] = pop * 0.55f + chime * 0.55f + rush * 0.4f;
@@ -878,6 +903,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Deep mystical power surge
             float sub = Mathf.Sin(t * 110f * Mathf.PI * 2f) * EnvAD(t, 0.03f, 0.85f, 1.5f) * 0.4f;
 
@@ -894,7 +920,7 @@ public static class ProceduralSFX
                 }
             }
 
-            svf.Step(rng.Noise(), Mathf.Lerp(600f, 3600f, Mathf.Clamp01(t / 0.6f)), 3.0f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(600f, 3600f, Mathf.Clamp01(t / 0.6f)), 3.0f, out lp, out bp, out hp);
             float shimmer = bp * EnvAD(t, 0.05f, 0.65f, 1.7f) * 0.3f;
 
             b[i] = sub + chord + shimmer;
@@ -917,11 +943,12 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Heavy soldier boot step
             p += Mathf.Lerp(105f * pitchMult, 36f * pitchMult, Mathf.Clamp01(t / 0.07f)) / SampleRate;
             float boot = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.002f, 0.09f, 2.1f);
 
-            svf.Step(rng.Noise(), 1200f * pitchMult, 1.5f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), 1200f * pitchMult, 1.5f, out lp, out bp, out hp);
             float dirt = bp * EnvAD(t, 0.003f, 0.11f, 1.9f);
 
             float armor = Mathf.Sin(t * 2450f * pitchMult * Mathf.PI * 2f) * EnvAD(t - 0.01f, 0.002f, 0.05f, 2.8f) * 0.16f;
@@ -943,6 +970,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Random ember crackle pops
             if (rng.NextFloat() < 0.0035f)
             {
@@ -953,7 +981,7 @@ public static class ProceduralSFX
             float crackle = Mathf.Sin(t * popFreq * Mathf.PI * 2f) * popEnv;
 
             // Low burning sizzle + ominous dark hum (integer cycles over 0.9s: 60Hz = 54 cycles)
-            svf.Step(rng.Noise(), 1650f + 450f * Mathf.Sin(t * 4.444f * Mathf.PI * 2f), 2.2f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), 1650f + 450f * Mathf.Sin(t * 4.444f * Mathf.PI * 2f), 2.2f, out lp, out bp, out hp);
             float hum = Mathf.Sin(t * 60f * Mathf.PI * 2f) * 0.25f;
 
             b[i] = crackle * 0.55f + bp * 0.35f + hum;
@@ -976,10 +1004,11 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / dur;
+            float lp, bp, hp;
             float arc = Mathf.Sin(Mathf.Pow(u, 0.68f) * Mathf.PI);
 
             // Telegraph weapon swoosh
-            svf.Step(rng.Noise(), (280f + 1550f * arc) * pitch, 3.2f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), (280f + 1550f * arc) * pitch, 3.2f, out lp, out bp, out hp);
             float swoosh = bp * EnvAD(t, 0.02f, dur - 0.03f, 1.6f);
 
             // Soldier exertion grunt
@@ -1005,10 +1034,11 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             p += Mathf.Lerp(190f, 38f, Mathf.Clamp01(t / 0.09f)) / SampleRate;
             float impact = Mathf.Sin(p * Mathf.PI * 2f) * EnvAD(t, 0.001f, 0.15f, 2.0f);
 
-            svf.Step(rng.Noise(), Mathf.Lerp(3600f, 680f, t / 0.20f), 2.4f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(3600f, 680f, t / 0.20f), 2.4f, out lp, out bp, out hp);
             float slash = bp * EnvAD(t, 0.001f, 0.18f, 1.8f);
 
             float ring = (Mathf.Sin(t * 1980f * Mathf.PI * 2f) + 0.65f * Mathf.Sin(t * 3140f * Mathf.PI * 2f))
@@ -1031,11 +1061,12 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Soldier pain grunt / gasp
             float grunt = VocalGrunt(t, 0.21f, 140f, 96f, 540f, 1150f, ref vPhase, ref rng);
 
             // Knockback boot skid across dirt
-            svf.Step(rng.Noise(), Mathf.Lerp(1600f, 550f, t / 0.26f), 1.8f, out _, out float bp, out _);
+            svf.Step(rng.Noise(), Mathf.Lerp(1600f, 550f, t / 0.26f), 1.8f, out lp, out bp, out hp);
             float skid = bp * EnvAD(t - 0.025f, 0.015f, 0.22f, 1.7f);
 
             b[i] = grunt * 0.72f + skid * 0.48f;
@@ -1055,6 +1086,7 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             // Defeated death cry (0.0s - 0.44s)
             float cry = VocalGrunt(t, 0.44f, 136f, 68f, 490f, 1020f, ref vPhase, ref rng);
 
@@ -1075,7 +1107,7 @@ public static class ProceduralSFX
                 p1 += Mathf.Lerp(110f, 30f, Mathf.Clamp01(tb / 0.14f)) / SampleRate;
                 p2 += Mathf.Lerp(85f, 28f, Mathf.Clamp01(tb / 0.20f)) / SampleRate;
                 float thud = (Mathf.Sin(p1 * Mathf.PI * 2f) + 0.5f * Mathf.Sin(p2 * Mathf.PI * 2f)) * EnvAD(tb, 0.004f, 0.32f, 2.0f);
-                svf.Step(rng.Noise(), Mathf.Lerp(1500f, 380f, tb / 0.40f), 1.5f, out _, out float bp, out _);
+                svf.Step(rng.Noise(), Mathf.Lerp(1500f, 380f, tb / 0.40f), 1.5f, out lp, out bp, out hp);
                 bodyFall = thud * 0.65f + bp * EnvAD(tb, 0.008f, 0.36f, 1.8f) * 0.55f;
             }
 
@@ -1096,12 +1128,13 @@ public static class ProceduralSFX
         for (int i = 0; i < len; i++)
         {
             float t = i / (float)SampleRate;
+            float lp, bp, hp;
             if (rng.NextFloat() < 0.006f) grain = 0.5f + rng.NextFloat() * 0.5f;
             grain *= 0.99f;
 
             // Dissolving ash hiss
             float mod = Mathf.Sin(t * 2.5f * Mathf.PI * 2f);
-            svf.Step(rng.Noise(), 2200f + 700f * mod, 2.4f, out _, out float bp, out float hp);
+            svf.Step(rng.Noise(), 2200f + 700f * mod, 2.4f, out lp, out bp, out hp);
             b[i] = (bp * 0.65f + hp * 0.25f) * (0.6f + 0.4f * grain);
         }
         MakeSeamlessLoop(b, 0.55f, 0.08f);
@@ -1119,9 +1152,10 @@ public static class ProceduralSFX
         {
             float t = i / (float)SampleRate;
             float u = t / 0.42f;
+            float lp, bp, hp;
             // Soft puff of wind/ash dispersal + whispering soul release
             float cut = Mathf.Lerp(1800f, 320f, Mathf.Pow(u, 0.75f));
-            svf.Step(rng.Noise(), cut, 2.2f, out float lp, out float bp, out _);
+            svf.Step(rng.Noise(), cut, 2.2f, out lp, out bp, out hp);
             float puff = (bp * 0.7f + lp * 0.3f) * EnvAD(t, 0.015f, 0.38f, 1.7f);
 
             float whisper = (Mathf.Sin(t * 392f * Mathf.PI * 2f) + 0.5f * Mathf.Sin(t * 588f * Mathf.PI * 2f))

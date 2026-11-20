@@ -39,6 +39,12 @@ public class Enemy : MonoBehaviour, IDamageable
     public AttackHitbox attackHitbox;
     [Tooltip("How many attack animations this enemy has (Attack1, Attack2, ...).")]
     public int attackCount = 2;
+    [Tooltip("Damage dealt by Attack1 (nearby melee strike).")]
+    public float attack1Damage = 1f;
+    [Tooltip("Damage dealt by Attack2 (jumping strike).")]
+    public float attack2Damage = 12f;
+    public float attack1Knockback = 3f;
+    public float attack2Knockback = 5f;
 
     [Header("Facing")]
     public bool flipWithScale = true;
@@ -57,13 +63,16 @@ public class Enemy : MonoBehaviour, IDamageable
     Animator anim;
     SpriteRenderer sr;
     SpriteFlash flash;
+    EnemyAudio audioFX;
     Transform marker;
     float markerBaseY;
     float emberTimer;
     float stunTimer;
+    float attackTimer;
     float deadTimer;
     float baseScaleX = 1f;
     int facing = -1;              // soldiers are authored facing right; -1 looks left
+    float[] attackDurations;
 
     static readonly int H_Speed       = Animator.StringToHash("Speed");
     static readonly int H_Hit         = Animator.StringToHash("HitTrigger");
@@ -80,6 +89,12 @@ public class Enemy : MonoBehaviour, IDamageable
     public bool CanAbsorb => dead && deadTimer >= deathAnimTime && deadTimer < deathAnimTime + absorbWindow;
     public float AbsorbTimeRemaining => Mathf.Max(0f, deathAnimTime + absorbWindow - deadTimer);
     public bool IsStunned => stunTimer > 0f;
+    public bool IsAttacking => attackTimer > 0f;
+    public int CurrentAttackIndex { get; private set; }
+    public float CurrentAttackDamage => CurrentAttackIndex == 0 ? attack1Damage : attack2Damage;
+    public float CurrentAttackKnockback => CurrentAttackIndex == 0 ? attack1Knockback : attack2Knockback;
+    /// <summary>Set by EnemyAI when it is actively driving horizontal velocity.</summary>
+    public bool IsLocomotionControlled { get; set; }
 
     void Awake()
     {
@@ -88,6 +103,8 @@ public class Enemy : MonoBehaviour, IDamageable
         anim = GetComponentInChildren<Animator>();
         sr = GetComponentInChildren<SpriteRenderer>();
         flash = GetComponentInChildren<SpriteFlash>();
+        audioFX = GetComponent<EnemyAudio>();
+        if (audioFX == null) audioFX = gameObject.AddComponent<EnemyAudio>();
         baseScaleX = Mathf.Abs(transform.localScale.x);
         health = maxHealth;
 
@@ -99,11 +116,32 @@ public class Enemy : MonoBehaviour, IDamageable
             attackHitbox.owner = gameObject;
             attackHitbox.gameObject.SetActive(false);
         }
+
+        CacheAttackDurations();
+    }
+
+    void CacheAttackDurations()
+    {
+        attackDurations = new float[Mathf.Max(2, attackCount)];
+        for (int i = 0; i < attackDurations.Length; i++) attackDurations[i] = 0.6f;
+
+        if (anim == null || anim.runtimeAnimatorController == null) return;
+        foreach (var clip in anim.runtimeAnimatorController.animationClips)
+        {
+            if (clip.name == "Attack1") attackDurations[0] = clip.length;
+            else if (clip.name == "Attack2") attackDurations[1] = clip.length;
+        }
     }
 
     void Update()
     {
         if (stunTimer > 0f) stunTimer -= Time.deltaTime;
+        if (attackTimer > 0f)
+        {
+            attackTimer -= Time.deltaTime;
+            if (attackTimer <= 0f && attackHitbox != null)
+                attackHitbox.gameObject.SetActive(false);
+        }
 
         if (dead)
         {
@@ -149,6 +187,7 @@ public class Enemy : MonoBehaviour, IDamageable
     void FixedUpdate()
     {
         if (dead) return;
+        if (IsLocomotionControlled && !IsStunned) return;
         // Bleed off knockback so a shoved enemy settles instead of sliding away.
         var v = rb.linearVelocity;
         v.x = Mathf.MoveTowards(v.x, 0f, groundDamping * Time.fixedDeltaTime);
@@ -197,6 +236,8 @@ public class Enemy : MonoBehaviour, IDamageable
 
         health -= info.amount;
         stunTimer = hitStunTime;
+        attackTimer = 0f;
+        if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
 
         GameFeel.Impact(gameObject, info.isCritical);
 
@@ -210,14 +251,27 @@ public class Enemy : MonoBehaviour, IDamageable
         v.x = push * force;
         rb.linearVelocity = v;
 
-        if (health <= 0f) Die();
-        else if (anim != null) anim.SetTrigger(H_Hit);
+        if (health <= 0f)
+        {
+            if (info.attacker != null)
+            {
+                var warp = info.attacker.GetComponent<TimeWarp>();
+                if (warp != null) warp.OnEnemyKilled();
+            }
+            Die();
+        }
+        else
+        {
+            if (anim != null) anim.SetTrigger(H_Hit);
+            if (audioFX != null) audioFX.PlayTakeHit();
+        }
     }
 
     void Die()
     {
         dead = true;
         deadTimer = 0f;
+        attackTimer = 0f;
         health = 0f;
         SetMarked(false);
         GameFeel.Shake(0.2f);
@@ -225,6 +279,7 @@ public class Enemy : MonoBehaviour, IDamageable
         FXKit.DeathDust(box != null ? box.bounds.center : transform.position,
                         box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
         if (anim != null) anim.SetBool(H_IsDead, true);
+        if (audioFX != null) audioFX.PlayDeath();
         if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
         if (box != null) box.enabled = false;              // stop blocking the player
         rb.linearVelocity = Vector3.zero;
@@ -233,6 +288,7 @@ public class Enemy : MonoBehaviour, IDamageable
 
     void Disappear()
     {
+        if (audioFX != null) audioFX.PlayVaporize();
         gameObject.SetActive(false);
     }
 
@@ -247,14 +303,32 @@ public class Enemy : MonoBehaviour, IDamageable
         return e;
     }
 
-    /// <summary>Swing. Wired for later AI; the hitbox window lives in the attack clips.</summary>
+    /// <summary>Swing. Hitbox window lives in the attack clips.</summary>
     public void Attack(int index = -1)
     {
         if (dead || IsStunned) return;
         if (anim == null) return;
         int pick = index >= 0 ? index : Random.Range(0, Mathf.Max(1, attackCount));
+        CurrentAttackIndex = pick;
+        attackTimer = (attackDurations != null && pick < attackDurations.Length) ? attackDurations[pick] : 0.6f;
+
+        if (attackHitbox != null)
+        {
+            attackHitbox.gameObject.SetActive(false);
+            attackHitbox.damage = CurrentAttackDamage;
+            attackHitbox.knockback = CurrentAttackKnockback;
+        }
+
         anim.SetInteger(H_AttackIndex, pick);
         anim.SetTrigger(H_Attack);
+        if (audioFX != null) audioFX.PlayAttackSwing(pick);
+    }
+
+    public void SetFacing(int dir)
+    {
+        if (dir == 0) return;
+        facing = dir > 0 ? 1 : -1;
+        ApplyFacing();
     }
 
     void ApplyFacing()

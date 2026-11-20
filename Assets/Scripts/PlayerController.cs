@@ -108,6 +108,7 @@ public class PlayerController : MonoBehaviour
     BoxCollider box;
     SpriteRenderer sr;
     Animator anim;
+    PlayerAudio audioFX;
 
     // --- input ---
     float inputX;
@@ -181,6 +182,8 @@ public class PlayerController : MonoBehaviour
         box  = GetComponent<BoxCollider>();
         sr   = GetComponentInChildren<SpriteRenderer>();
         anim = GetComponentInChildren<Animator>();
+        audioFX = GetComponent<PlayerAudio>();
+        if (audioFX == null) audioFX = gameObject.AddComponent<PlayerAudio>();
         baseScaleX = Mathf.Abs(transform.localScale.x);
 
         rb.useGravity = false;   // we integrate our own, so Dash can ignore it
@@ -485,7 +488,8 @@ public class PlayerController : MonoBehaviour
         velY = Mathf.Sqrt(2f * gravity * Mathf.Max(jumpHeight, 0.01f));
 
         // Dash-jump: jumping shortly after a roll keeps momentum and adds forward speed.
-        if (dashJumpTimer > 0f && !BlockedAhead(facing))
+        bool isDashJump = dashJumpTimer > 0f && !BlockedAhead(facing);
+        if (isDashJump)
         {
             velX = facing * (maxRunSpeed + dashJumpBoost);
             dashJumpTimer = 0f;
@@ -495,6 +499,7 @@ public class PlayerController : MonoBehaviour
         coyoteCounter = 0f;
         sliding = false;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayJump(isDashJump);
     }
 
     void TickGravity(float dt)
@@ -533,6 +538,7 @@ public class PlayerController : MonoBehaviour
         dashStartedGrounded = grounded;
         dashTimer = dashDuration;
         sliding = false;
+        if (audioFX != null) audioFX.PlayDash(dashStartedGrounded);
     }
 
     void TickDash(float dt)
@@ -572,6 +578,7 @@ public class PlayerController : MonoBehaviour
         jumpBufferCounter = 0f;
         coyoteCounter = 0f;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayWallJump();
         return true;
     }
 
@@ -595,6 +602,7 @@ public class PlayerController : MonoBehaviour
         coyoteCounter = 0f;
         sliding = false;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayJump(true);
     }
 
     void EndDash()

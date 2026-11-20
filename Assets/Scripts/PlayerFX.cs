@@ -20,6 +20,7 @@ public class PlayerFX : MonoBehaviour
     public float landMinSpeed = 6f;
 
     PlayerController controller;
+    PlayerAudio audioFX;
     Rigidbody rb;
     BoxCollider box;
 
@@ -30,6 +31,7 @@ public class PlayerFX : MonoBehaviour
     void Awake()
     {
         controller = GetComponent<PlayerController>();
+        audioFX = GetComponent<PlayerAudio>();
         rb = GetComponent<Rigidbody>();
         box = GetComponent<BoxCollider>();
     }
@@ -55,6 +57,7 @@ public class PlayerFX : MonoBehaviour
         if (grounded && !wasGrounded)
         {
             if (lastFallSpeed >= landMinSpeed) FXKit.LandPuff(Feet(), lastFallSpeed);
+            if (audioFX != null) audioFX.PlayLand(lastFallSpeed);
             lastFallSpeed = 0f;
         }
         else if (!grounded && wasGrounded && vy > 0.5f)

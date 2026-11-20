@@ -22,6 +22,8 @@ public class TimeWarp : MonoBehaviour
     public float rechargeSeconds = 5f;
     [Tooltip("Pause before recharging resumes after you let go.")]
     public float rechargeDelay = 1.0f;
+    [Tooltip("Charges restored immediately when you kill an enemy.")]
+    public float killChargeReward = 1.5f;
 
     [Header("Reach")]
     [Tooltip("How far from the knight you may mark an enemy, in world units.")]
@@ -56,6 +58,7 @@ public class TimeWarp : MonoBehaviour
     public bool executing;
 
     PlayerController controller;
+    PlayerAudio audioFX;
     Rigidbody rb;
     BoxCollider box;
     CameraFollow cam;
@@ -73,9 +76,16 @@ public class TimeWarp : MonoBehaviour
     public bool IsSlowing => slowing;
     public float ActionRadius => actionRadius;
 
+    /// <summary>Restore time-warp charge when the player kills an enemy.</summary>
+    public void OnEnemyKilled()
+    {
+        charge = Mathf.Min(maxCharges, charge + killChargeReward);
+    }
+
     void Awake()
     {
         controller = GetComponent<PlayerController>();
+        audioFX = GetComponent<PlayerAudio>();
         rb = GetComponent<Rigidbody>();
         box = GetComponent<BoxCollider>();
         mainCam = Camera.main;
@@ -125,6 +135,7 @@ public class TimeWarp : MonoBehaviour
         if (TimeController.Instance != null) TimeController.Instance.RequestSlow(true);
         if (cam != null) cam.SetZoomOffset(-zoomOutDistance);
         TimeWarpFX.OnEnter(transform.position);
+        if (audioFX != null) audioFX.PlayWarpEnter();
     }
 
     void ExitSlow()
@@ -132,6 +143,7 @@ public class TimeWarp : MonoBehaviour
         slowing = false;
         if (TimeController.Instance != null) TimeController.Instance.RequestSlow(false);
         TimeWarpFX.OnExit(transform.position);
+        if (audioFX != null) audioFX.PlayWarpExit();
 
         // The single mark is cashed in the moment time resumes: the knight blinks behind
         // the marked enemy and strikes. The camera stays pulled back until the strike finishes.
@@ -159,14 +171,18 @@ public class TimeWarp : MonoBehaviour
         Enemy target = markedEnemy;
         if (target != null && !target.IsDead)
         {
-            // Land behind the target, so the ambush also earns the positional crit.
-            int behind = -target.Facing;
-            Vector3 dest = target.transform.position + new Vector3(behind * standOff, 0f, 0f);
-            dest.y = transform.position.y;
+            // Land directly in front of the target at the same ground level.
+            int inFront = target.Facing;
+            var targetBox = target.GetComponent<BoxCollider>();
+            float playerFeetOffset = box != null ? (transform.position.y - box.bounds.min.y) : 0f;
+
+            Vector3 dest = target.transform.position + new Vector3(inFront * standOff, 0f, 0f);
+            dest.y = targetBox != null ? (targetBox.bounds.min.y + playerFeetOffset) : target.transform.position.y;
             dest.z = transform.position.z;
 
             Vector3 from = transform.position;
             TimeWarpFX.OnBlink(from, dest);
+            if (audioFX != null) audioFX.PlayWarpExecutionZip();
 
             float t = 0f;
             while (t < 1f)
@@ -178,8 +194,35 @@ public class TimeWarp : MonoBehaviour
                 yield return null;
             }
 
-            if (controller != null) controller.SetFacing(-behind);   // turn to face the target
+            if (controller != null) controller.SetFacing(-inFront);   // turn to face the target
             target.SetMarked(false);
+
+            if (target.IsAttacking)
+            {
+                // Teleporting into an enemy mid-attack punishes the player with a counter-hit.
+                if (rb != null) { rb.isKinematic = wasKinematic; rb.linearVelocity = Vector3.zero; }
+                if (TimeController.Instance != null) TimeController.Instance.RequestExecutionScale(0f);
+                if (cam != null) cam.SetZoomOffset(0f);
+
+                if (combat != null)
+                {
+                    combat.TakeDamage(new DamageInfo
+                    {
+                        amount = target.CurrentAttackDamage,
+                        sourcePoint = target.transform.position,
+                        knockback = combat.hitKnockback,
+                        isCritical = false,
+                        attacker = target.gameObject
+                    });
+                }
+
+                markedEnemy = null;
+                markedCount = 0;
+                executing = false;
+                yield break;
+            }
+
+            if (audioFX != null) audioFX.PlayWarpExecutionStrike();
             if (combat != null) combat.ExecuteStrike(target);
 
             yield return new WaitForSecondsRealtime(strikePause);
@@ -254,6 +297,7 @@ public class TimeWarp : MonoBehaviour
         markedEnemy = e;
         e.SetMarked(true);
         markedCount = 1;
+        if (audioFX != null) audioFX.PlayWarpMark();
     }
 
     void OnDrawGizmosSelected()
