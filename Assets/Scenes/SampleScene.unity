@@ -2784,7 +2784,7 @@ MonoBehaviour:
   roundCountOverrides: 
   minX: -40
   maxX: 40
-  spawnZ: -9
+  spawnZ: 0
   groundMask:
     serializedVersion: 2
     m_Bits: 192

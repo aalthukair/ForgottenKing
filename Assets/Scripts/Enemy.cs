@@ -342,6 +342,10 @@ public class Enemy : MonoBehaviour, IDamageable
         if (box != null) box.enabled = false;              // stop blocking the player
         rb.linearVelocity = Vector3.zero;
         rb.isKinematic = true;
+        if (Application.isPlaying)
+        {
+            EnemyFlankCoordinator.Instance?.OnEnemyKilled(this);
+        }
     }
 
     void Disappear()

@@ -30,7 +30,7 @@ public class SpawnController : MonoBehaviour
     [Tooltip("Maximum horizontal X position for random spawns.")]
     public float maxX = 40f;
     [Tooltip("Z plane where enemies and the player operate.")]
-    public float spawnZ = -9f;
+    public float spawnZ = 0f;
 
     [Header("Ground Placement")]
     [Tooltip("Layers counted as solid ground for raycast placement (layers 6 and 7 = 192).")]
@@ -73,6 +73,16 @@ public class SpawnController : MonoBehaviour
                 if (!e.IsDead) alive++;
             }
             return alive;
+        }
+    }
+
+    void Awake()
+    {
+        CachePlayer();
+        // Platforms operate at z = 0; auto-correct legacy -9f serialized value if present
+        if (Mathf.Approximately(spawnZ, -9f))
+        {
+            spawnZ = 0f;
         }
     }
 
@@ -193,7 +203,21 @@ public class SpawnController : MonoBehaviour
 
     bool TryFindGroundY(float x, out float y)
     {
-        Vector3 origin = new Vector3(x, raycastStartY, spawnZ);
+        if (RaycastGroundAt(x, spawnZ, out y)) return true;
+        // Fallback to z = 0 if spawnZ missed (e.g. if platforms are at z = 0 and spawnZ was offset)
+        if (!Mathf.Approximately(spawnZ, 0f) && RaycastGroundAt(x, 0f, out y))
+        {
+            spawnZ = 0f;
+            return true;
+        }
+
+        y = fallbackSpawnY;
+        return false;
+    }
+
+    bool RaycastGroundAt(float x, float z, out float y)
+    {
+        Vector3 origin = new Vector3(x, raycastStartY, z);
         RaycastHit[] hits = Physics.RaycastAll(origin, Vector3.down, raycastDistance, groundMask, QueryTriggerInteraction.Ignore);
         if (hits != null && hits.Length > 0)
         {

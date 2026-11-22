@@ -225,7 +225,7 @@ Transform:
   m_GameObject: {fileID: 180000010}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -12.27, y: 0, z: -9}
+  m_LocalPosition: {x: -12.27, y: 0, z: 0}
   m_LocalScale: {x: 118.184, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -337,7 +337,7 @@ Transform:
   m_GameObject: {fileID: 180000030}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 4.5, z: -9}
+  m_LocalPosition: {x: 0, y: 5, z: 0}
   m_LocalScale: {x: 14, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -449,7 +449,7 @@ Transform:
   m_GameObject: {fileID: 180000040}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -18, y: 9, z: -9}
+  m_LocalPosition: {x: -18, y: 10, z: 0}
   m_LocalScale: {x: 16, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -561,7 +561,7 @@ Transform:
   m_GameObject: {fileID: 180000050}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 18, y: 9, z: -9}
+  m_LocalPosition: {x: 18, y: 10, z: 0}
   m_LocalScale: {x: 16, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -970,7 +970,7 @@ Transform:
   m_GameObject: {fileID: 503261455}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 9.1, z: -9}
+  m_LocalPosition: {x: 0, y: 9.1, z: 0}
   m_LocalScale: {x: 10, y: 10, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -1077,7 +1077,7 @@ MonoBehaviour:
   decelTime: 0.15
   airControl: 0.731
   airDrag: 1.5
-  jumpHeight: 5.72
+  jumpHeight: 5.5
   gravity: 45.8
   fallGravityMult: 1.45
   lowJumpMult: 2.2
@@ -2102,15 +2102,14 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SpawnController
   enemyPrefabs:
   - {fileID: 3188622148516605112, guid: 67f5b5b2abdd3bc4c9019ecd23a46c49, type: 3}
-  - {fileID: 3188622148516605112, guid: c1000000000000000000000000000010, type: 3}
   spawnOnStart: 1
-  firstRoundCount: 5
+  firstRoundCount: 2
   enemiesAddedPerRound: 2
   maxEnemiesPerRound: 30
   roundCountOverrides: 
   minX: -25
   maxX: 25
-  spawnZ: -9
+  spawnZ: 0
   groundMask:
     serializedVersion: 2
     m_Bits: 192
@@ -2197,6 +2196,93 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1641524079}
   m_CullTransparentMesh: 1
+--- !u!1 &1678555747
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1678555749}
+  - component: {fileID: 1678555748}
+  m_Layer: 0
+  m_Name: A*
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1678555748
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1678555747}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 78396926cbbfc4ac3b48fc5fc34a87d1, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: AstarPathfindingProject::AstarPath
+  version: 1
+  data:
+    dataString: UEsDBBQAAAgIAAAYIewy2s/2eAIAACsFAAALACQAZ3JhcGgwLmpzb24KACAAAAAAAAEAGAAAgD7V3rGdAQCAPtXesZ0BAIA+1d6xnQFlVMFy2jAQ/RVG58LYEGLcW+sQ0kMSJrSTiy9CWmMNQvJIcoBk+PeuZBu79IR4+3b19u3KX0QoWwFz2qyM4M+aA/k+Iv5Mvo364BOc6E6rjfiEjvMuuCs9iQbOG3VCIx77NKsP4IxgP9ROenKEYK1Eoc1hyXeQaesswgWVFjBktPPZCqGvETnhzzj1KWc8TRN/+sRTGo0ueGSgHJgBNZ621LQljuPJPFBrxSQ9VMC97j4jTu/ajDgNPIUttRQvn2kphW31EHeuQr8ZrWyN3SCBC4r9BRHRZI5ACWJXOvw7nyTzYYXXorDgWgcMPT8Ig141pclP3Rh4oHbfqPugsvaX3d8FXU3Z5//C4ziEC6MPT93NceSvcKVg+zd6ZtS6gcFD+KEXHwePjlTu6VbCewnqRa+MrhXHoDO1T60tTB8Gpa6tZSWwfc9rtHZgx66r3vZuovEkWSziWZoky3GUXGc2ulyCF6dMisM2WHvXABupwwjCToDBYf1C/WFjbFsXUa/pj4XfdDdcrTbwKIx1GGqbVl7sVtfGU8kyWOh7q12mjYIAt31VoKh05zWWcbcDvYkNrr2JPFL/iNrL21j3Nm5SAtzzo+gmtNbH6+xsqY/PYMvX2kmhoBftAy/oU6aVavZt6EmXtqlNQdkgbVcL/u+mkSnw4j6NEuCLObDZ/XhabJPtPJmxGVukW1qQsIpCYZ9UrhuhrT04NdUXV7h23bdltDK0CrvPDT2uxOdBDywXqtAbZgDUa1PhKhwMXoIPlS+5QIM24JxQYd7kKydSsz3w/FooD50uT87QvK+Sk0p8aOeRnGThY5ITD183e23gQ8DRX94Vu5DLX1BLAwQUAAAICAAAGCHsMkUwbG0AAAB4AAAACQAkAG1ldGEuanNvbgoAIAAAAAAAAQAYAACAPtXesZ0BAIA+1d6xnQEAgD7V3rGdAatWKkstKs7Mz1OyUjDRM9IzNNdRUEovSizIKAaKGII4pZkpIHa0klFqSpqZpYF5aoqFaWqysZmuUVqSeZKpuXGycbKFZVJimlIsUH1JZUGqX2JuKkRPQGJJRlpmXkpmXrqee1FmijvIaKXYWgBQSwECLQAUAAAICAAAGCHsMtrP9ngCAAArBQAACwAkAAAAAAAAAAAAAAAAAAAAZ3JhcGgwLmpzb24KACAAAAAAAAEAGAAAgD7V3rGdAQCAPtXesZ0BAIA+1d6xnQFQSwECLQAUAAAICAAAGCHsMkUwbG0AAAB4AAAACQAkAAAAAAAAAAAAAADFAgAAbWV0YS5qc29uCgAgAAAAAAABABgAAIA+1d6xnQEAgD7V3rGdAQCAPtXesZ0BUEsFBgAAAAACAAIAuAAAAH0DAAAAAA==
+    upgradeData: 
+    file_cachedStartup: {fileID: 0}
+    data_cachedStartup: 
+    cacheStartup: 0
+  showNavGraphs: 1
+  showUnwalkableNodes: 1
+  debugMode: 0
+  debugFloor: 0
+  debugRoof: 1
+  manualDebugFloorRoof: 0
+  showSearchTree: 0
+  unwalkableNodeDebugSize: 0.3
+  logPathResults: 1
+  maxNearestNodeDistance: 100
+  scanOnStartup: 1
+  fullGetNearestSearch: 0
+  prioritizeGraphs: 0
+  prioritizeGraphsLimit: 1
+  colorSettings:
+    _SolidColor: {r: 0.11764706, g: 0.4, b: 0.7882353, a: 0.9}
+    _UnwalkableNode: {r: 1, g: 0, b: 0, a: 0.5}
+    _BoundsHandles: {r: 0.29, g: 0.454, b: 0.741, a: 0.9}
+    _ConnectionLowLerp: {r: 0, g: 1, b: 0, a: 0.5}
+    _ConnectionHighLerp: {r: 1, g: 0, b: 0, a: 0.5}
+    _MeshEdgeColor: {r: 0, g: 0, b: 0, a: 0.5}
+    _AreaColors:
+    - {r: 0, g: 0, b: 0, a: 0}
+  tagNames: []
+  heuristic: 2
+  heuristicScale: 1
+  threadCount: 1
+  maxFrameTime: 1
+  batchGraphUpdates: 0
+  graphUpdateBatchingInterval: 0.2
+  euclideanEmbedding:
+    mode: 0
+    seed: 0
+    pivotPointRoot: {fileID: 0}
+    spreadOutCount: 1
+  showGraphs: 1
+--- !u!4 &1678555749
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1678555747}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1709593398
 GameObject:
   m_ObjectHideFlags: 0
@@ -2425,6 +2511,7 @@ MonoBehaviour:
 SceneRoots:
   m_ObjectHideFlags: 0
   m_Roots:
+  - {fileID: 1678555749}
   - {fileID: 330585546}
   - {fileID: 410087041}
   - {fileID: 832575519}

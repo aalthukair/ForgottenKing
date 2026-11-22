@@ -20,6 +20,7 @@ namespace Pathfinding {
 
 		void OnEnable () {
 			ai = GetComponent<IAstarAI>();
+			ResolvePlayerTargetIfNeeded();
 			// Update the destination right before searching for a path as well.
 			// This is enough in theory, but this script will also update the destination every
 			// frame as the destination is used for debugging and may be used for other things by other
@@ -31,8 +32,18 @@ namespace Pathfinding {
 			if (ai != null) ai.onSearchPath -= Update;
 		}
 
+		void ResolvePlayerTargetIfNeeded () {
+			if (target != null) return;
+			// If EnemyAI is present, EnemyFlankCoordinator assigns one of the 4 directional player target points (Left, Right, Top, Down).
+			if (GetComponent("EnemyAI") != null) return;
+			GameObject playerObj = GameObject.FindWithTag("Player");
+			if (playerObj == null) playerObj = GameObject.Find("Player");
+			if (playerObj != null) target = playerObj.transform;
+		}
+
 		/// <summary>Updates the AI's destination every frame</summary>
 		void Update () {
+			if (target == null) ResolvePlayerTargetIfNeeded();
 			if (target != null && ai != null) ai.destination = target.position;
 		}
 	}
