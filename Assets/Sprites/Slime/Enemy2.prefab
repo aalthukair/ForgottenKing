@@ -423,6 +423,9 @@ MonoBehaviour:
   samePathThresholdPercent: 90
   sharedPathNodePenalty: 15000
   maxAlternatePathRetries: 2
+  entryReachDistance: 1.25
+  currentQueuedTarget: {fileID: 0}
+  assignedPlatformEntryTarget: {fileID: 0}
   assignedSlot: 0
   assignedTargetTransform: {fileID: 0}
   aggroRange: 24

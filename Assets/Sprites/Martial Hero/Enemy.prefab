@@ -428,6 +428,9 @@ MonoBehaviour:
   samePathThresholdPercent: 90
   sharedPathNodePenalty: 15000
   maxAlternatePathRetries: 2
+  entryReachDistance: 1.25
+  currentQueuedTarget: {fileID: 0}
+  assignedPlatformEntryTarget: {fileID: 0}
   assignedSlot: 0
   assignedTargetTransform: {fileID: 0}
   aggroRange: 24
@@ -441,7 +444,7 @@ MonoBehaviour:
   separationWeight: 1.8
   walkSpeed: 4.2
   walkAccel: 28
-  jumpVelocity: 12.5
+  jumpVelocity: 15
   dashSpeed: 14
   dashDuration: 0.42
   dashCooldown: 1.6

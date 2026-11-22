@@ -5,8 +5,13 @@ using Pathfinding;
 /// <summary>
 /// Coordinates active <see cref="EnemyAI"/> instances:
 /// 1. Divides the player into 4 directional targets (Left, Right, Top, Down) via <see cref="PlayerTargetPoints"/>.
-/// 2. Randomly and evenly distributes targets across all living enemies according to each enemy's <see cref="EnemyTargetAxis"/>.
-/// 3. Immediately redistributes targets randomly and evenly whenever an enemy is killed.
+/// 2. Manages a Priority Target Queue for each enemy:
+///    - Priority 0: Platform entry (<see cref="PlatformEntries"/>) — ALWAYS targeted first if the enemy is on a different
+///      platform than the player (or if on the same platform and an unvisited entry is closer than the player).
+///      When a platform has multiple entries, enemies targeting that platform are randomly yet evenly distributed across its entries.
+///    - Priority 1: Player directional target (<see cref="PlayerTargetPoints"/>) — randomly yet evenly distributed across
+///      all living enemies according to each enemy's <see cref="EnemyTargetAxis"/>.
+/// 3. Immediately redistributes targets randomly and evenly whenever an enemy is killed or completes a platform entry.
 /// 4. Prevents enemies from following the same A* path (if path overlap exceeds the similarity slider threshold, e.g. > 90%).
 /// </summary>
 public class EnemyFlankCoordinator : MonoBehaviour
@@ -62,6 +67,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly List<EnemyAI> registered = new List<EnemyAI>();
     readonly Dictionary<EnemyAI, SlotAssignment> assignments = new Dictionary<EnemyAI, SlotAssignment>();
     readonly Dictionary<EnemyAI, PlayerTargetSlot> assignedTargetSlots = new Dictionary<EnemyAI, PlayerTargetSlot>();
+    readonly Dictionary<EnemyAI, PlatformEntries> assignedEnemyPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
+    readonly Dictionary<EnemyAI, Transform> assignedPlatformEntries = new Dictionary<EnemyAI, Transform>();
     readonly Dictionary<EnemyAI, List<GraphNode>> activeEnemyPaths = new Dictionary<EnemyAI, List<GraphNode>>();
 
     readonly List<EnemyAI> leftList = new List<EnemyAI>();
@@ -70,10 +77,14 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly List<EnemyAI> tempHorizontal = new List<EnemyAI>();
     readonly List<EnemyAI> tempVertical = new List<EnemyAI>();
     readonly List<EnemyAI> tempAllAxis = new List<EnemyAI>();
+    readonly Dictionary<PlatformEntries, List<EnemyAI>> platformGroups = new Dictionary<PlatformEntries, List<EnemyAI>>();
     readonly HashSet<GraphNode> sharedNodeBuffer = new HashSet<GraphNode>();
 
     Transform cachedPlayer;
+    BoxCollider cachedPlayerBox;
     PlayerTargetPoints cachedTargetPoints;
+    Collider cachedPlayerGroundCollider;
+    PlatformEntries cachedPlayerPlatformEntries;
     float rebalanceTimer;
     bool dirty = true;
     bool targetsNeedRedistribution = true;
@@ -131,6 +142,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
         if (ai == null) return;
         activeEnemyPaths.Remove(ai);
         assignedTargetSlots.Remove(ai);
+        assignedEnemyPlatforms.Remove(ai);
+        assignedPlatformEntries.Remove(ai);
         if (registered.Remove(ai))
         {
             assignments.Remove(ai);
@@ -141,7 +154,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
     /// <summary>
     /// Called immediately when an enemy dies so remaining living enemies have their
-    /// directional player targets randomly and evenly reassigned right away.
+    /// directional player targets and platform entry targets randomly and evenly reassigned right away.
     /// </summary>
     public void OnEnemyKilled(Enemy killedEnemy)
     {
@@ -152,6 +165,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
             {
                 activeEnemyPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
+                assignedEnemyPlatforms.Remove(ai);
+                assignedPlatformEntries.Remove(ai);
                 assignments.Remove(ai);
             }
         }
@@ -162,6 +177,16 @@ public class EnemyFlankCoordinator : MonoBehaviour
         Rebalance();
     }
 
+    /// <summary>
+    /// Called by an <see cref="EnemyAI"/> when its current platform changes or it reaches/dequeues
+    /// a platform entry, so platform entry assignments can be refreshed.
+    /// </summary>
+    public void NotifyEnemyPlatformStateChanged(EnemyAI ai)
+    {
+        if (ai == null) return;
+        RefreshPlatformEntryAssignments(false);
+    }
+
     public void MarkDirty()
     {
         dirty = true;
@@ -169,6 +194,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
     void FixedUpdate()
     {
+        UpdatePlayerGroundCollider();
+
         int currentLiving = CountLivingEnemies();
         if (currentLiving != lastLivingCount)
         {
@@ -180,6 +207,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
         {
             RedistributeTargets();
         }
+        else
+        {
+            // Continuously evaluate whether enemies changed platforms or need a platform entry queued
+            RefreshPlatformEntryAssignments(false);
+        }
 
         rebalanceTimer -= Time.fixedDeltaTime;
         if (dirty || rebalanceTimer <= 0f)
@@ -188,6 +220,94 @@ public class EnemyFlankCoordinator : MonoBehaviour
             dirty = false;
             Rebalance();
         }
+    }
+
+    /// <summary>
+    /// Ensures a newly spawned or unassigned enemy immediately receives both its Player directional target
+    /// and (if on a different platform) its assigned PlatformEntries target.
+    /// </summary>
+    public void EnsureEnemyHasTarget(EnemyAI ai)
+    {
+        if (ai == null || !ai.IsActiveForCoordination) return;
+        if (!registered.Contains(ai)) registered.Add(ai);
+        UpdatePlayerGroundCollider();
+        if (!assignedTargetSlots.ContainsKey(ai))
+        {
+            RedistributeTargets();
+        }
+        else
+        {
+            RefreshPlatformEntryAssignments(false);
+        }
+    }
+
+    void UpdatePlayerGroundCollider()
+    {
+        if (!EnsurePlayerReferences()) return;
+
+        Collider detectedCol = null;
+        if (cachedPlayerBox != null)
+        {
+            Bounds b = cachedPlayerBox.bounds;
+            Vector3 halfExtents = new Vector3(Mathf.Max(0.05f, b.extents.x * 0.85f), 0.04f, Mathf.Max(0.05f, b.extents.z * 0.85f));
+            Vector3 castFrom = new Vector3(b.center.x, b.min.y + 0.15f, b.center.z);
+            float castDist = cachedPlayerGroundCollider == null ? 6.0f : 0.65f;
+
+            if (Physics.BoxCast(castFrom, halfExtents, Vector3.down, out RaycastHit hit, Quaternion.identity, castDist, groundMask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.normal.y >= 0.5f)
+                {
+                    detectedCol = hit.collider;
+                }
+            }
+        }
+        else
+        {
+            Vector3 origin = cachedPlayer.position + Vector3.up * 0.25f;
+            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 8.0f, groundMask, QueryTriggerInteraction.Ignore))
+            {
+                if (hit.normal.y >= 0.5f)
+                {
+                    detectedCol = hit.collider;
+                }
+            }
+        }
+
+        if (detectedCol != null)
+        {
+            PlatformEntries newPe = PlatformEntries.FromCollider(detectedCol);
+            if (detectedCol != cachedPlayerGroundCollider || newPe != cachedPlayerPlatformEntries)
+            {
+                cachedPlayerGroundCollider = detectedCol;
+                cachedPlayerPlatformEntries = newPe;
+                // Player changed platforms: clear stale platform entries from all enemies' queues and reassign for the player's current platform
+                RefreshPlatformEntryAssignments(true);
+            }
+        }
+    }
+
+    public Collider PlayerGroundCollider => cachedPlayerGroundCollider;
+    public PlatformEntries PlayerCurrentPlatformEntries => cachedPlayerPlatformEntries;
+    public float PlayerFeetY => cachedPlayerBox != null ? cachedPlayerBox.bounds.min.y : (cachedPlayer != null ? cachedPlayer.position.y : 0f);
+
+    /// <summary>
+    /// Returns true if the enemy is currently on a different platform / elevation than the player.
+    /// </summary>
+    public bool IsEnemyOnDifferentPlatform(EnemyAI ai)
+    {
+        if (ai == null || cachedPlayer == null) return false;
+
+        Collider enemyCol = ai.CurrentGroundCollider != null ? ai.CurrentGroundCollider : ai.LastGroundCollider;
+        Collider playerCol = cachedPlayerGroundCollider;
+
+        if (enemyCol != null && playerCol != null)
+        {
+            return enemyCol != playerCol;
+        }
+
+        // Fallback if either character has not yet landed on a ground collider: compare world feet Y
+        float dy = Mathf.Abs(ai.FeetY - PlayerFeetY);
+        return dy > 1.35f;
     }
 
     int CountLivingEnemies()
@@ -219,6 +339,10 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 if (pObj != null) cachedPlayer = pObj.transform;
             }
         }
+        if (cachedPlayer != null && cachedPlayerBox == null)
+        {
+            cachedPlayerBox = cachedPlayer.GetComponent<BoxCollider>();
+        }
         if (cachedPlayer != null && cachedTargetPoints == null)
         {
             cachedTargetPoints = PlayerTargetPoints.GetOrCreate(cachedPlayer);
@@ -227,8 +351,9 @@ public class EnemyFlankCoordinator : MonoBehaviour
     }
 
     /// <summary>
-    /// Randomly and evenly distributes the 4 player directional targets across all living enemies,
-    /// respecting each enemy's <see cref="EnemyTargetAxis"/> (Horizontal -> Left/Right, Vertical -> Top/Down, All -> 4-way).
+    /// Randomly and evenly distributes:
+    /// 1. The 4 player directional targets across all living enemies (Priority 1 target).
+    /// 2. The PlatformEntries target points across all enemies targeting a platform (Priority 0 target).
     /// </summary>
     public void RedistributeTargets()
     {
@@ -236,6 +361,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
         if (!EnsurePlayerReferences()) return;
 
         cachedTargetPoints.UpdateTargetPositions();
+        UpdatePlayerGroundCollider();
 
         tempLiving.Clear();
         tempHorizontal.Clear();
@@ -254,6 +380,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
             {
                 activeEnemyPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
+                assignedEnemyPlatforms.Remove(ai);
+                assignedPlatformEntries.Remove(ai);
                 continue;
             }
 
@@ -290,20 +418,21 @@ public class EnemyFlankCoordinator : MonoBehaviour
         // 2. Randomly shuffle and evenly assign unconstrained (All-axis) enemies across all 4 targets
         ShuffleList(tempAllAxis);
         AssignGroupEvenly(tempAllAxis, AllSlots, slotCounts);
+
+        // 3. Force a fresh random & even distribution of PlatformEntries for Priority 0 in the queue
+        RefreshPlatformEntryAssignments(true);
     }
 
     void AssignGroupEvenly(List<EnemyAI> group, PlayerTargetSlot[] allowedSlots, int[] slotCounts)
     {
         if (group.Count == 0 || allowedSlots == null || allowedSlots.Length == 0) return;
 
-        // Randomize starting slot offset so odd enemy counts don't always bias toward the first slot
         int randomSlotOffset = Random.Range(0, allowedSlots.Length);
 
         for (int i = 0; i < group.Count; i++)
         {
             EnemyAI ai = group[i];
 
-            // Pick the allowed slot with the minimum assigned enemies so far (breaking ties using randomSlotOffset)
             PlayerTargetSlot bestSlot = allowedSlots[randomSlotOffset % allowedSlots.Length];
             int minCount = slotCounts[(int)bestSlot];
 
@@ -322,8 +451,143 @@ public class EnemyFlankCoordinator : MonoBehaviour
             assignedTargetSlots[ai] = bestSlot;
 
             Transform targetTransform = cachedTargetPoints.GetTargetTransform(bestSlot);
-            ai.SetAssignedTarget(bestSlot, targetTransform);
+            ai.SetAssignedPlayerTarget(bestSlot, targetTransform);
         }
+    }
+
+    /// <summary>
+    /// Evaluates which <see cref="PlatformEntries"/> (if any) each living enemy should queue as Priority 0,
+    /// and randomly yet evenly distributes each platform's entry points among the enemies targeting that platform.
+    /// </summary>
+    public void RefreshPlatformEntryAssignments(bool forceReshuffleAll)
+    {
+        if (!EnsurePlayerReferences()) return;
+
+        if (PlatformEntries.ActivePlatformEntries.Count == 0)
+        {
+            foreach (var ai in registered)
+            {
+                if (ai != null && ai.IsActiveForCoordination)
+                {
+                    ai.SetAssignedPlatformEntry(null, null);
+                }
+            }
+            assignedEnemyPlatforms.Clear();
+            assignedPlatformEntries.Clear();
+            return;
+        }
+
+        bool anyPlatformGroupChanged = forceReshuffleAll;
+        platformGroups.Clear();
+
+        for (int i = registered.Count - 1; i >= 0; i--)
+        {
+            EnemyAI ai = registered[i];
+            if (ai == null || !ai.IsActiveForCoordination) continue;
+
+            PlatformEntries desiredPlatform = SelectDesiredPlatformForEnemy(ai);
+            assignedEnemyPlatforms.TryGetValue(ai, out PlatformEntries prevPlatform);
+            bool enemyMissingEntry = desiredPlatform != null && (ai.assignedPlatformEntryTarget == null || ai.CurrentAssignedPlatform != desiredPlatform);
+
+            if (desiredPlatform != prevPlatform || enemyMissingEntry)
+            {
+                anyPlatformGroupChanged = true;
+                if (desiredPlatform == null)
+                {
+                    assignedEnemyPlatforms.Remove(ai);
+                    assignedPlatformEntries.Remove(ai);
+                    ai.SetAssignedPlatformEntry(null, null);
+                }
+                else
+                {
+                    assignedEnemyPlatforms[ai] = desiredPlatform;
+                }
+            }
+
+            if (desiredPlatform != null)
+            {
+                if (!platformGroups.TryGetValue(desiredPlatform, out List<EnemyAI> list))
+                {
+                    list = new List<EnemyAI>();
+                    platformGroups[desiredPlatform] = list;
+                }
+                list.Add(ai);
+            }
+        }
+
+        if (!anyPlatformGroupChanged) return;
+
+        // For each PlatformEntries with targeting enemies, randomly & evenly distribute its entry Transforms
+        foreach (var kvp in platformGroups)
+        {
+            PlatformEntries platform = kvp.Key;
+            List<EnemyAI> enemiesForPlatform = kvp.Value;
+            if (platform == null || platform.entries == null || platform.entries.Count == 0 || enemiesForPlatform.Count == 0)
+                continue;
+
+            int entryCount = platform.entries.Count;
+            int[] counts = new int[entryCount];
+            ShuffleList(enemiesForPlatform);
+
+            int randomStartOffset = Random.Range(0, entryCount);
+
+            for (int i = 0; i < enemiesForPlatform.Count; i++)
+            {
+                EnemyAI ai = enemiesForPlatform[i];
+                int bestIdx = randomStartOffset % entryCount;
+                int minCount = counts[bestIdx];
+
+                for (int e = 1; e < entryCount; e++)
+                {
+                    int candidateIdx = (randomStartOffset + e) % entryCount;
+                    if (platform.entries[candidateIdx] == null) continue;
+                    if (counts[candidateIdx] < minCount)
+                    {
+                        minCount = counts[candidateIdx];
+                        bestIdx = candidateIdx;
+                    }
+                }
+
+                counts[bestIdx]++;
+                Transform chosenEntry = platform.entries[bestIdx];
+                assignedPlatformEntries[ai] = chosenEntry;
+                ai.SetAssignedPlatformEntry(platform, chosenEntry);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Determines which <see cref="PlatformEntries"/> platform (if any) an enemy should target first:
+    /// - The queue ONLY maintains an entry from the platform the player is currently on (<see cref="cachedPlayerPlatformEntries"/>).
+    ///   Any entry from any other platform is immediately removed from the queue.
+    /// - If the enemy is on the SAME platform as the player, it immediately targets the player (returns null).
+    /// - If the enemy is on a DIFFERENT platform than the player, it targets the player's current platform's <see cref="PlatformEntries"/>
+    ///   until it reaches that entry / lands on the player's platform.
+    /// </summary>
+    PlatformEntries SelectDesiredPlatformForEnemy(EnemyAI ai)
+    {
+        if (ai == null || cachedPlayer == null) return null;
+
+        // If the enemy is on the same platform as the player, immediately target the player!
+        if (!IsEnemyOnDifferentPlatform(ai))
+        {
+            return null;
+        }
+
+        // Only maintain the entry of the platform that the player is currently on.
+        PlatformEntries playerPlatformEntries = cachedPlayerPlatformEntries != null
+            ? cachedPlayerPlatformEntries
+            : PlatformEntries.FromCollider(cachedPlayerGroundCollider);
+
+        if (playerPlatformEntries != null &&
+            playerPlatformEntries.entries != null &&
+            playerPlatformEntries.entries.Count > 0 &&
+            !ai.HasCompletedPlatformEntry(playerPlatformEntries))
+        {
+            return playerPlatformEntries;
+        }
+
+        return null;
     }
 
     static void ShuffleList<T>(List<T> list)
@@ -347,7 +611,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         if (requester == null || candidateNodes == null || candidateNodes.Count == 0)
             return false;
 
-        // Clean up any dead/inactive entries
         float effectiveThreshold = Mathf.Clamp(thresholdPercent, 0f, 100f);
 
         bool foundSamePath = false;
@@ -379,13 +642,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 int minLen = Mathf.Min(candidateNodes.Count, otherNodes.Count);
                 float similarityPercent = (minLen > 0) ? (sharedCount / (float)minLen) * 100f : 0f;
 
-                // Strictly more than threshold (e.g. > 90% means same path)
                 if (similarityPercent > effectiveThreshold)
                 {
                     foundSamePath = true;
                     if (overlappingNodesOut != null)
                     {
-                        // Penalize the interior nodes of the shared path so an alternate branch is chosen
                         int startIdx = otherNodes.Count > 2 ? 1 : 0;
                         int endIdx = otherNodes.Count > 2 ? otherNodes.Count - 1 : otherNodes.Count;
                         for (int i = startIdx; i < endIdx; i++)
@@ -400,7 +661,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
             }
         }
 
-        // Store a copy of the latest node list for this enemy
         if (!activeEnemyPaths.TryGetValue(requester, out List<GraphNode> storedList) || storedList == null)
         {
             storedList = new List<GraphNode>(candidateNodes.Count);
@@ -514,7 +774,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         leftList.Clear();
         rightList.Clear();
 
-        // Gather all active enemies using their assigned target slot (Left vs Right)
         for (int i = registered.Count - 1; i >= 0; i--)
         {
             EnemyAI ai = registered[i];
@@ -554,7 +813,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (sideList.Count == 0) return;
 
-        // Sort closest-to-player first so the nearest enemy on the player's vertical tier takes slot 0 (vanguard).
         sideList.Sort((a, b) =>
         {
             float da = Mathf.Abs(a.transform.position.x - playerPos.x);
@@ -572,7 +830,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
             return scoreA.CompareTo(scoreB);
         });
 
-        // Clamp maximum distance on this side if a wall is nearby.
         float maxClearDist = float.MaxValue;
         Vector3 rayOrigin = playerPos + Vector3.up * wallCheckHeightOffset;
         if (Physics.Raycast(rayOrigin, new Vector3(side, 0f, 0f), out RaycastHit hit, 16f, groundMask, QueryTriggerInteraction.Ignore))

@@ -4,9 +4,14 @@ using Pathfinding;
 
 /// <summary>
 /// Autonomous AI for the Martial Hero enemy:
-/// - Targets one of the player's directional target points (Left/Right for Horizontal enemies, Top/Down for Vertical enemies).
+/// - Maintains a Priority Target Queue:
+///   1. Priority 0 (Platform Entry): If on a different platform from the player, ALWAYS targets the assigned PlatformEntries
+///      target point first (randomly and evenly distributed among enemies targeting that platform). If on the same platform,
+///      targets an unvisited PlatformEntries point only if it is closer than the player.
+///   2. Priority 1 (Player Directional Target): Once the platform entry is reached/dequeued (or on the same platform when
+///      the player is closer), targets the assigned Player directional point (Left/Right for Horizontal enemies, Top/Down for Vertical).
 /// - Ensures no two enemies follow the same A* path (rerouting when path overlap exceeds the similarity slider percentage).
-/// - Walks toward the assigned target when near; jumps and dashes when far away.
+/// - Walks toward the active queued target when near; jumps and dashes when far away.
 /// - Uses Attack1 (1 damage) in melee range, and Attack2 while jumping toward the player.
 /// </summary>
 [RequireComponent(typeof(Enemy))]
@@ -69,9 +74,17 @@ public class EnemyAI : MonoBehaviour
     [Tooltip("Maximum alternate path recalculation attempts per cycle when avoiding an identical path.")]
     [Range(1, 5)]
     public int maxAlternatePathRetries = 2;
+    [Tooltip("Distance threshold to consider a queued PlatformEntries point reached and dequeue it.")]
+    public float entryReachDistance = 1.25f;
 
-    [Header("Assigned Target (Read-Only)")]
+    [Header("Priority Target Queue (Read-Only)")]
+    [Tooltip("The active head of the priority queue currently fed into AIDestinationSetter.target.")]
+    public Transform currentQueuedTarget;
+    [Tooltip("Priority 0: Assigned PlatformEntries point (targeted first when on a different platform, or when closer than the player).")]
+    public Transform assignedPlatformEntryTarget;
+    [Tooltip("Priority 1: Assigned directional target slot on the player (Left, Right, Top, or Down).")]
     public PlayerTargetSlot assignedSlot = PlayerTargetSlot.Left;
+    [Tooltip("Priority 1: Assigned directional target Transform on the player.")]
     public Transform assignedTargetTransform;
 
     [Header("Detection")]
@@ -150,17 +163,33 @@ public class EnemyAI : MonoBehaviour
     IAstarAI astarAI;
     OneWayPlatform currentPlatform;
     Collider currentGroundCollider;
+    Collider lastGroundCollider;
+    Collider previousGroundCollider;
     float platformDropCooldownTimer;
+
+    PlatformEntries currentAssignedPlatform;
+    readonly HashSet<PlatformEntries> completedPlatformEntries = new HashSet<PlatformEntries>();
+    readonly List<Transform> priorityTargetQueue = new List<Transform>(2);
 
     readonly SharedPathPenaltyProvider traversalPenaltyProvider = new SharedPathPenaltyProvider();
     readonly HashSet<GraphNode> overlappingNodesBuffer = new HashSet<GraphNode>();
     int currentRerouteRetries;
     bool isReroutingDuplicatePath;
+    bool pendingDuplicatePathReroute;
 
     bool grounded = true;
     public bool IsGrounded => grounded;
+    public Collider CurrentGroundCollider => currentGroundCollider;
+    public Collider LastGroundCollider => lastGroundCollider;
+    public PlatformEntries CurrentAssignedPlatform => currentAssignedPlatform;
+    public float FeetY => box != null ? box.bounds.min.y : transform.position.y;
     public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
     public bool IsAttackingOrStunned => enemy != null && (enemy.IsAttacking || enemy.IsStunned);
+    public Vector3 AssignedPlayerTargetPosition =>
+        assignedTargetTransform != null
+            ? assignedTargetTransform.position
+            : (target != null ? target.transform.position : transform.position);
+
     float dashTimer;
     float dashCooldownTimer;
     float attack1CooldownTimer;
@@ -213,14 +242,23 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    void Start()
+    {
+        UpdateGrounded();
+        if (Application.isPlaying)
+        {
+            EnemyFlankCoordinator.Instance?.EnsureEnemyHasTarget(this);
+        }
+    }
+
     void OnPreProcessPath(Path p)
     {
         if (p == null) return;
         if (!isReroutingDuplicatePath)
         {
-            // Normal periodic repath resets temporary reroute retries,
-            // while keeping or refreshing penalties if needed.
+            // Fresh repath cycle: clear old temporary shared-path penalties so paths don't degrade over time
             currentRerouteRetries = 0;
+            traversalPenaltyProvider.Clear();
         }
         if (traversalPenaltyProvider.HasPenalties)
         {
@@ -246,39 +284,146 @@ public class EnemyAI : MonoBehaviour
         {
             currentRerouteRetries++;
             traversalPenaltyProvider.AddPenalties(overlappingNodesBuffer, sharedPathNodePenalty * (uint)currentRerouteRetries);
-            if (astarAI != null)
+            // Defer SearchPath() to Update() so we never replace seeker.path mid-callback inside Seeker.OnPathComplete
+            pendingDuplicatePathReroute = true;
+        }
+    }
+
+    public bool HasCompletedPlatformEntry(PlatformEntries pe)
+    {
+        return pe != null && completedPlatformEntries.Contains(pe);
+    }
+
+    /// <summary>
+    /// Sets Priority 1 in the target queue: one of the 4 directional player target points (Left, Right, Top, Down).
+    /// </summary>
+    public void SetAssignedPlayerTarget(PlayerTargetSlot slot, Transform slotTransform)
+    {
+        assignedSlot = slot;
+        assignedTargetTransform = slotTransform;
+        RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    /// <summary>
+    /// Legacy alias for <see cref="SetAssignedPlayerTarget"/>.
+    /// </summary>
+    public void SetAssignedTarget(PlayerTargetSlot slot, Transform slotTransform)
+    {
+        SetAssignedPlayerTarget(slot, slotTransform);
+    }
+
+    /// <summary>
+    /// Sets Priority 0 in the target queue: an entry point on a <see cref="PlatformEntries"/> platform.
+    /// </summary>
+    public void SetAssignedPlatformEntry(PlatformEntries platform, Transform entryTransform)
+    {
+        currentAssignedPlatform = platform;
+        assignedPlatformEntryTarget = entryTransform;
+        RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    /// <summary>
+    /// Rebuilds the priority target queue:
+    /// - Only maintains a platform entry if it belongs to the platform the player is currently on AND
+    ///   the enemy is on a DIFFERENT platform than the player.
+    /// - If the enemy is on the SAME platform as the player (or if an entry belonged to any other platform),
+    ///   the entry is removed from the queue and the enemy immediately targets the player.
+    /// </summary>
+    void RebuildPriorityQueueAndApplyTarget(bool forceRepathIfChanged)
+    {
+        priorityTargetQueue.Clear();
+
+        var coordinator = EnemyFlankCoordinator.Instance;
+        bool onDifferentPlatform = coordinator != null && coordinator.IsEnemyOnDifferentPlatform(this);
+        PlatformEntries playerCurrentPlatform = coordinator != null ? coordinator.PlayerCurrentPlatformEntries : null;
+
+        // Remove any queued platform entry that is not the platform the player is currently on,
+        // or if the enemy is already on the same platform as the player.
+        if (!onDifferentPlatform || currentAssignedPlatform == null || currentAssignedPlatform != playerCurrentPlatform)
+        {
+            assignedPlatformEntryTarget = null;
+            currentAssignedPlatform = null;
+        }
+
+        bool shouldQueuePlatformEntry =
+            onDifferentPlatform &&
+            assignedPlatformEntryTarget != null &&
+            currentAssignedPlatform != null &&
+            currentAssignedPlatform == playerCurrentPlatform &&
+            !completedPlatformEntries.Contains(currentAssignedPlatform);
+
+        if (shouldQueuePlatformEntry)
+        {
+            priorityTargetQueue.Add(assignedPlatformEntryTarget);
+        }
+
+        if (assignedTargetTransform != null)
+        {
+            priorityTargetQueue.Add(assignedTargetTransform);
+        }
+        else if (target != null)
+        {
+            priorityTargetQueue.Add(target.transform);
+        }
+
+        Transform nextHead = priorityTargetQueue.Count > 0 ? priorityTargetQueue[0] : null;
+        bool targetChanged = nextHead != currentQueuedTarget;
+        currentQueuedTarget = nextHead;
+
+        if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
+        if (destSetter != null && currentQueuedTarget != null && destSetter.target != currentQueuedTarget)
+        {
+            destSetter.target = currentQueuedTarget;
+        }
+
+        if (targetChanged && forceRepathIfChanged)
+        {
+            traversalPenaltyProvider.Clear();
+            currentRerouteRetries = 0;
+            if (astarAI == null) astarAI = GetComponent<IAstarAI>();
+            if (astarAI != null && currentQueuedTarget != null)
             {
-                isReroutingDuplicatePath = true;
+                astarAI.destination = currentQueuedTarget.position;
                 astarAI.SearchPath();
-                isReroutingDuplicatePath = false;
             }
         }
     }
 
     /// <summary>
-    /// Called by <see cref="EnemyFlankCoordinator"/> when assigning or redistributing
-    /// one of the 4 directional player target points (Left, Right, Top, Down).
+    /// Evaluates whether the front of the priority target queue (Platform Entry) has been reached
+    /// and should be dequeued so the enemy advances to the next target (or next platform / player).
     /// </summary>
-    public void SetAssignedTarget(PlayerTargetSlot slot, Transform slotTransform)
+    void TickPriorityTargetQueue()
     {
-        assignedSlot = slot;
-        assignedTargetTransform = slotTransform;
-
-        if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
-        if (destSetter != null && slotTransform != null)
+        if (currentGroundCollider != null && currentGroundCollider != previousGroundCollider)
         {
-            destSetter.target = slotTransform;
+            previousGroundCollider = currentGroundCollider;
+            // Landing on a new platform resets completed entries for other platforms and notifies the coordinator
+            completedPlatformEntries.Clear();
+            EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
         }
 
-        // Clear previous path penalties when target assignment changes and recalculate path
-        traversalPenaltyProvider.Clear();
-        currentRerouteRetries = 0;
-        if (astarAI == null) astarAI = GetComponent<IAstarAI>();
-        if (astarAI != null && slotTransform != null)
+        if (assignedPlatformEntryTarget != null && currentAssignedPlatform != null)
         {
-            astarAI.destination = slotTransform.position;
-            astarAI.SearchPath();
+            float distToEntry = Vector2.Distance(transform.position, assignedPlatformEntryTarget.position);
+            float platformTopY = currentAssignedPlatform.GetPlatformWorldBounds().max.y;
+            bool reachedHeight = FeetY >= platformTopY - 0.65f || currentGroundCollider == currentAssignedPlatform.PlatformCollider;
+            if (distToEntry <= entryReachDistance && reachedHeight)
+            {
+                // Reached this platform entry on/at the platform: dequeue it!
+                completedPlatformEntries.Add(currentAssignedPlatform);
+                assignedPlatformEntryTarget = null;
+                currentAssignedPlatform = null;
+                EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+            }
         }
+
+        if (currentQueuedTarget == null)
+        {
+            EnemyFlankCoordinator.Instance?.EnsureEnemyHasTarget(this);
+        }
+
+        RebuildPriorityQueueAndApplyTarget(true);
     }
 
     void FindTarget()
@@ -294,9 +439,9 @@ public class EnemyAI : MonoBehaviour
         }
 
         if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
-        if (assignedTargetTransform != null && destSetter != null && destSetter.target != assignedTargetTransform)
+        if (currentQueuedTarget != null && destSetter != null && destSetter.target != currentQueuedTarget)
         {
-            destSetter.target = assignedTargetTransform;
+            destSetter.target = currentQueuedTarget;
         }
     }
 
@@ -313,6 +458,19 @@ public class EnemyAI : MonoBehaviour
 
     void Update()
     {
+        if (pendingDuplicatePathReroute)
+        {
+            pendingDuplicatePathReroute = false;
+            if (astarAI == null) astarAI = GetComponent<IAstarAI>();
+            if (astarAI != null && currentQueuedTarget != null && !astarAI.pathPending)
+            {
+                isReroutingDuplicatePath = true;
+                astarAI.destination = currentQueuedTarget.position;
+                astarAI.SearchPath();
+                isReroutingDuplicatePath = false;
+            }
+        }
+
         if (dashCooldownTimer > 0f) dashCooldownTimer -= Time.deltaTime;
         if (attack1CooldownTimer > 0f) attack1CooldownTimer -= Time.deltaTime;
         if (attack2CooldownTimer > 0f) attack2CooldownTimer -= Time.deltaTime;
@@ -351,18 +509,24 @@ public class EnemyAI : MonoBehaviour
             return;
         }
 
-        if (assignedTargetTransform != null && destSetter != null && destSetter.target != assignedTargetTransform)
-        {
-            destSetter.target = assignedTargetTransform;
-        }
+        TickPriorityTargetQueue();
 
-        Vector3 activeTargetPos = assignedTargetTransform != null ? assignedTargetTransform.position : target.transform.position;
+        bool targetingPlatformEntryFirst = currentQueuedTarget != null && currentQueuedTarget == assignedPlatformEntryTarget;
+        Vector3 activeTargetPos = currentQueuedTarget != null
+            ? currentQueuedTarget.position
+            : (assignedTargetTransform != null ? assignedTargetTransform.position : target.transform.position);
+
         float dxToPlayer = target.transform.position.x - transform.position.x;
         float absDxToPlayer = Mathf.Abs(dxToPlayer);
-        float dy = activeTargetPos.y - transform.position.y;
+        float dyToPlayer = target.transform.position.y - transform.position.y;
         int dirToPlayer = dxToPlayer >= 0f ? 1 : -1;
 
-        if (absDxToPlayer > aggroRange)
+        float dxToQueued = activeTargetPos.x - transform.position.x;
+        float absDxToQueued = Mathf.Abs(dxToQueued);
+        float dyToQueued = activeTargetPos.y - transform.position.y;
+        int dirToQueued = dxToQueued >= 0f ? 1 : -1;
+
+        if (absDxToPlayer > aggroRange && absDxToQueued > aggroRange)
         {
             enemy.IsLocomotionControlled = true;
             BrakeHorizontal();
@@ -390,13 +554,13 @@ public class EnemyAI : MonoBehaviour
                         grounded = false;
                         float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
                         float launchVy = jumpVelocity;
-                        if (dy > 0.5f)
+                        if (dyToQueued > 0.5f)
                         {
-                            float neededVy = Mathf.Sqrt(2f * gravity * (dy + 0.85f));
+                            float neededVy = Mathf.Sqrt(2f * gravity * (dyToQueued + 0.85f));
                             launchVy = Mathf.Max(launchVy, neededVy);
                         }
                         float flightTime = Mathf.Max(0.35f, (2f * launchVy) / Mathf.Max(gravity, 1f));
-                        float vx = Mathf.Clamp((activeTargetPos.x - transform.position.x) / flightTime, -dashSpeed, dashSpeed);
+                        float vx = Mathf.Clamp(dxToQueued / flightTime, -dashSpeed, dashSpeed);
                         rb.linearVelocity = new Vector2(vx, launchVy);
                     }
                     else
@@ -416,7 +580,7 @@ public class EnemyAI : MonoBehaviour
             return;
         }
 
-        enemy.SetFacing(dirToPlayer);
+        enemy.SetFacing(targetingPlatformEntryFirst ? dirToQueued : dirToPlayer);
 
         bool playerExecutingTeleport = targetWarp != null && (targetWarp.IsExecuting || targetWarp.IsSlowing);
 
@@ -430,7 +594,7 @@ public class EnemyAI : MonoBehaviour
                 attack2CooldownTimer <= 0f &&
                 rb.linearVelocity.y <= 3.5f &&
                 absDxToPlayer <= effectiveJumpAttackRange &&
-                Mathf.Abs(target.transform.position.y - transform.position.y) <= 2.4f)
+                Mathf.Abs(dyToPlayer) <= 2.4f)
             {
                 airAttackTriggered = true;
                 attack2CooldownTimer = attack2Cooldown;
@@ -439,10 +603,40 @@ public class EnemyAI : MonoBehaviour
             return;
         }
 
-        // Grounded decisions
+        // If the priority queue head is currently a PlatformEntries target (e.g. enemy is on a different platform),
+        // navigate directly toward that platform entry first!
+        if (targetingPlatformEntryFirst)
+        {
+            EnemyFlankCoordinator coord = EnemyFlankCoordinator.Instance;
+            float sepEntry = coord != null ? coord.ComputeHorizontalSeparation(this, separationRadius, separationWeight) : 0f;
+
+            if (dyToQueued > minJumpElevation && dyToQueued <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToQueued <= flankJumpRange + 5f)
+            {
+                JumpToPlatform(activeTargetPos.x, dyToQueued);
+                return;
+            }
+
+            if (dyToQueued < -minDropElevation && currentPlatform != null && absDxToQueued <= 2.5f)
+            {
+                DropThroughPlatform();
+                return;
+            }
+
+            if (absDxToQueued > farRange && dashCooldownTimer <= 0f && Mathf.Abs(dyToQueued) <= 2.5f)
+            {
+                StartJumpDash(dirToQueued);
+                return;
+            }
+
+            float desiredVx = Mathf.Clamp(dirToQueued * walkSpeed + sepEntry, -walkSpeed, walkSpeed);
+            MoveHorizontalToward(desiredVx);
+            return;
+        }
+
+        // Grounded decisions when targeting the Player slot (Priority 1)
         if (mainAttackIsJumpOnPlayer)
         {
-            if (absDxToPlayer <= jumpAttackMaxRange && dy >= -8.0f && dy <= maxJumpElevation)
+            if (absDxToPlayer <= jumpAttackMaxRange && dyToQueued >= -8.0f && dyToQueued <= maxJumpElevation)
             {
                 BrakeHorizontal();
                 if (!playerExecutingTeleport && attack2CooldownTimer <= 0f)
@@ -453,15 +647,14 @@ public class EnemyAI : MonoBehaviour
                     enemy.Attack(1);
                 }
             }
-            else if (dy < -minDropElevation && currentPlatform != null)
+            else if (dyToQueued < -minDropElevation && currentPlatform != null)
             {
                 DropThroughPlatform();
             }
             else
             {
-                int moveDir = (activeTargetPos.x - transform.position.x) >= 0f ? 1 : -1;
                 var v = rb.linearVelocity;
-                v.x = Mathf.MoveTowards(v.x, moveDir * walkSpeed, walkAccel * Time.fixedDeltaTime);
+                v.x = Mathf.MoveTowards(v.x, dirToQueued * walkSpeed, walkAccel * Time.fixedDeltaTime);
                 rb.linearVelocity = v;
             }
             return;
@@ -479,14 +672,14 @@ public class EnemyAI : MonoBehaviour
         int currentSide = transform.position.x < target.transform.position.x ? -1 : 1;
 
         // Platform navigation: jump toward elevated platform/target
-        if (dy > minJumpElevation && dy <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToPlayer <= flankJumpRange + 5f)
+        if (dyToQueued > minJumpElevation && dyToQueued <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToPlayer <= flankJumpRange + 5f)
         {
-            JumpToPlatform(targetX, dy);
+            JumpToPlatform(targetX, dyToQueued);
             return;
         }
 
         // Platform navigation: drop down through platform toward lower target
-        if (dy < -minDropElevation && currentPlatform != null)
+        if (dyToQueued < -minDropElevation && currentPlatform != null)
         {
             DropThroughPlatform();
             return;
@@ -496,7 +689,7 @@ public class EnemyAI : MonoBehaviour
         {
             bool canVault = absDxToPlayer <= flankJumpRange &&
                             dashCooldownTimer <= 0f &&
-                            Mathf.Abs(dy) <= 2.2f &&
+                            Mathf.Abs(dyToQueued) <= 2.2f &&
                             (coordinator == null || coordinator.HasSideClearance(target.transform.position, assignedSide, meleeHoldDist + 0.4f));
 
             if (canVault)
@@ -507,7 +700,7 @@ public class EnemyAI : MonoBehaviour
             {
                 StartJumpDash(dirToPlayer);
             }
-            else if (absDxToPlayer <= meleeRange && Mathf.Abs(dy) <= 3.0f)
+            else if (absDxToPlayer <= meleeRange && Mathf.Abs(dyToQueued) <= 3.0f)
             {
                 BrakeHorizontal();
                 if (!playerExecutingTeleport && attack1CooldownTimer <= 0f)
@@ -527,7 +720,7 @@ public class EnemyAI : MonoBehaviour
         float absDistToSlot = Mathf.Abs(distToSlot);
         float sep = coordinator != null ? coordinator.ComputeHorizontalSeparation(this, separationRadius, separationWeight) : 0f;
 
-        if (slotIndex == 0 && absDxToPlayer <= meleeRange && Mathf.Abs(dy) <= 3.0f)
+        if (slotIndex == 0 && absDxToPlayer <= meleeRange && Mathf.Abs(dyToQueued) <= 3.0f)
         {
             if (absDxToPlayer < minPersonalSpace)
             {
@@ -551,7 +744,7 @@ public class EnemyAI : MonoBehaviour
         }
         else if (absDistToSlot <= 0.35f && Mathf.Abs(sep) < 0.1f)
         {
-            if (dy < -minDropElevation)
+            if (dyToQueued < -minDropElevation)
             {
                 MoveHorizontalToward(dirToPlayer * walkSpeed);
             }
@@ -654,6 +847,7 @@ public class EnemyAI : MonoBehaviour
             if (grounded)
             {
                 currentGroundCollider = hit.collider;
+                lastGroundCollider = hit.collider;
                 currentPlatform = hit.collider != null ? hit.collider.GetComponent<OneWayPlatform>() : null;
                 if (!wasGrounded) airAttackTriggered = false;
             }
