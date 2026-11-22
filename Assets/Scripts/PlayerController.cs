@@ -119,6 +119,7 @@ public class PlayerController : MonoBehaviour
     bool grounded;
     bool blockLeft, blockRight;
     int facing = 1;
+    int lastMoveDir = 1;
     float coyoteCounter, jumpBufferCounter;
     float dashTimer, dashCdTimer, dashJumpTimer;
     float queuedSlideSpeed;
@@ -154,6 +155,7 @@ public class PlayerController : MonoBehaviour
     public bool IsDashing => dashing;
     public bool IsGrounded => grounded;
     public int Facing => facing;
+    public int LastMoveDir => lastMoveDir;
     public bool IsStunned => stunTimer > 0f || pushTimer > 0f;
     public bool IsBeingPushed => pushTimer > 0f;
 
@@ -164,7 +166,14 @@ public class PlayerController : MonoBehaviour
     public void SetFacing(int dir)
     {
         facing = dir >= 0 ? 1 : -1;
+        lastMoveDir = facing;
         ApplyFacing();
+    }
+
+    /// <summary>Turn the knight to face the latest 'a' or 'd' movement direction.</summary>
+    public void FaceLatestMoveDirection()
+    {
+        SetFacing(lastMoveDir);
     }
 
     /// <summary>
@@ -235,6 +244,12 @@ public class PlayerController : MonoBehaviour
     {
         ReadInput();
 
+        if (!dashing && !sliding && !IsAttacking && Mathf.Abs(inputX) > 0.01f && wallLockTimer <= 0f)
+        {
+            facing = lastMoveDir;
+            ApplyFacing();
+        }
+
         if (jumpPressed) jumpBufferCounter = jumpBuffer;
         else jumpBufferCounter -= Time.deltaTime;
 
@@ -260,8 +275,29 @@ public class PlayerController : MonoBehaviour
         var kb = Keyboard.current;
         if (kb != null)
         {
-            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)  inputX -= 1f;
-            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) inputX += 1f;
+            bool aPressed = kb.aKey.isPressed || kb.leftArrowKey.isPressed;
+            bool dPressed = kb.dKey.isPressed || kb.rightArrowKey.isPressed;
+            bool aDown = kb.aKey.wasPressedThisFrame || kb.leftArrowKey.wasPressedThisFrame;
+            bool dDown = kb.dKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame;
+
+            if (aDown) lastMoveDir = -1;
+            if (dDown) lastMoveDir = 1;
+
+            if (aPressed && dPressed)
+            {
+                inputX = lastMoveDir;
+            }
+            else if (aPressed)
+            {
+                inputX = -1f;
+                lastMoveDir = -1;
+            }
+            else if (dPressed)
+            {
+                inputX = 1f;
+                lastMoveDir = 1;
+            }
+
             jumpPressed |= kb.spaceKey.wasPressedThisFrame;
             jumpHeld    |= kb.spaceKey.isPressed;
             dashPressed |= kb.leftShiftKey.wasPressedThisFrame;
@@ -272,14 +308,22 @@ public class PlayerController : MonoBehaviour
         if (gp != null)
         {
             float gx = gp.leftStick.x.ReadValue();
-            if (Mathf.Abs(gx) > 0.2f) inputX += gx;
+            if (Mathf.Abs(gx) > 0.2f)
+            {
+                inputX += gx;
+                lastMoveDir = gx > 0f ? 1 : -1;
+            }
             jumpPressed |= gp.buttonSouth.wasPressedThisFrame;
             jumpHeld    |= gp.buttonSouth.isPressed;
             dashPressed |= gp.rightShoulder.wasPressedThisFrame || gp.buttonWest.wasPressedThisFrame;
             crouchHeld  |= gp.buttonEast.isPressed;
         }
 
-        if (Mathf.Abs(debugMoveX) > 0.01f) inputX = debugMoveX;
+        if (Mathf.Abs(debugMoveX) > 0.01f)
+        {
+            inputX = debugMoveX;
+            lastMoveDir = debugMoveX > 0f ? 1 : -1;
+        }
         if (debugCrouch) crouchHeld = true;
         if (debugDash) { dashPressed = true; debugDash = false; }
         if (debugJump) { jumpPressed = true; jumpHeld = true; debugJump = false; }
@@ -376,7 +420,7 @@ public class PlayerController : MonoBehaviour
 
         // IsAttacking locks facing: a swing commits to the direction it started in.
         if (!dashing && !sliding && !IsAttacking && Mathf.Abs(inputX) > 0.01f && wallLockTimer <= 0f)
-            facing = inputX > 0f ? 1 : -1;
+            facing = lastMoveDir;
         ApplyFacing();
 
         ResolveState();
@@ -631,6 +675,7 @@ public class PlayerController : MonoBehaviour
         if (BlockedAhead(dir)) return;   // nose against something solid: refuse
 
         facing = dir;
+        lastMoveDir = dir;
         dashCdTimer = dashCooldown;
 
         // Dashing out of a crouch goes straight into a boosted slide, never a roll.
@@ -682,6 +727,7 @@ public class PlayerController : MonoBehaviour
         velX = away * wallJumpAway;
         velY = wallJumpUp;
         facing = away;
+        lastMoveDir = away;
         wallLockTimer = wallJumpLockTime;
         jumpBufferCounter = 0f;
         coyoteCounter = 0f;

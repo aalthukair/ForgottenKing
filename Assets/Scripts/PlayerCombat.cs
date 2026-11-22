@@ -49,7 +49,6 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     PlayerAudio audioFX;
     TimeWarp warp;
     Animator anim;
-    Camera cam;
     float attackTimer;      // > 0 while a swing is still playing
     float comboTimer;       // grace after a swing to continue the string
     float invulnTimer;
@@ -76,7 +75,6 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         audioFX = GetComponent<PlayerAudio>();
         warp = GetComponent<TimeWarp>();
         anim = GetComponentInChildren<Animator>();
-        cam = Camera.main;
         health = maxHealth;
 
         if (attackHitbox != null)
@@ -166,7 +164,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
 
     void StartSwing()
     {
-        FaceMouse();   // only ever called between swings, so facing cannot flip mid-attack
+        if (controller != null) controller.FaceLatestMoveDirection();
 
         isExecutionSwing = false;
         if (attackHitbox != null)
@@ -243,24 +241,6 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             isCritical = false,
             attacker = gameObject
         });
-    }
-
-    /// <summary>
-    /// If the cursor is on the player's other side, turn before swinging rather than
-    /// attacking backwards.
-    /// </summary>
-    void FaceMouse()
-    {
-        if (cam == null) cam = Camera.main;
-        if (cam == null || controller == null) return;
-
-        var mouse = Mouse.current;
-        if (mouse == null) return;
-
-        float mouseX = mouse.position.ReadValue().x;
-        float playerX = cam.WorldToScreenPoint(transform.position).x;
-        int want = mouseX >= playerX ? 1 : -1;
-        if (want != controller.Facing) controller.SetFacing(want);
     }
 
     public void TakeDamage(DamageInfo info)
