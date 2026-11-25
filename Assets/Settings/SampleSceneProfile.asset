@@ -18,10 +18,10 @@ MonoBehaviour:
     m_Value: 0
   threshold:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 1.21
   intensity:
     m_OverrideState: 1
-    m_Value: 0.25
+    m_Value: 5.37
   scatter:
     m_OverrideState: 1
     m_Value: 0.5
@@ -65,7 +65,7 @@ MonoBehaviour:
   active: 1
   intensity:
     m_OverrideState: 1
-    m_Value: 0.105
+    m_Value: 0.237
 --- !u!114 &-3357603926938260329
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -87,7 +87,7 @@ MonoBehaviour:
     m_Value: {x: 0.5, y: 0.5}
   intensity:
     m_OverrideState: 1
-    m_Value: 0.464
+    m_Value: 0.446
   smoothness:
     m_OverrideState: 0
     m_Value: 0.2
@@ -109,7 +109,7 @@ MonoBehaviour:
   active: 1
   intensity:
     m_OverrideState: 1
-    m_Value: 0.287
+    m_Value: 0.243
   xMultiplier:
     m_OverrideState: 0
     m_Value: 1
