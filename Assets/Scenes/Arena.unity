@@ -337,7 +337,7 @@ Transform:
   m_GameObject: {fileID: 180000030}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 4.5, z: -9}
+  m_LocalPosition: {x: 0, y: 7.49, z: -9}
   m_LocalScale: {x: 14, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -449,7 +449,7 @@ Transform:
   m_GameObject: {fileID: 180000040}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -18, y: 9, z: -9}
+  m_LocalPosition: {x: -18, y: 14.7, z: -9}
   m_LocalScale: {x: 16, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -561,7 +561,7 @@ Transform:
   m_GameObject: {fileID: 180000050}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 18, y: 9, z: -9}
+  m_LocalPosition: {x: 18, y: 14.36, z: -9}
   m_LocalScale: {x: 16, y: 1, z: 4}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -954,6 +954,7 @@ GameObject:
   - component: {fileID: 503261466}
   - component: {fileID: 503261468}
   - component: {fileID: 503261469}
+  - component: {fileID: 503261470}
   m_Layer: 8
   m_Name: Player
   m_TagString: Untagged
@@ -1180,6 +1181,10 @@ MonoBehaviour:
   holdTime: 0.8
   absorbKey: 19
   unlockThreshold: 3
+  orbIntervalStart: 0.085
+  orbIntervalEnd: 0.03
+  orbsPerBurstAtEnd: 3
+  finishBurst: 18
   holdProgress: 0
   nearestBody: none
 --- !u!114 &503261463
@@ -1226,6 +1231,7 @@ MonoBehaviour:
   markMaxAlpha: 0.75
   attackPulseColor: {r: 1, g: 0.08, b: 0.08, a: 1}
   attackPulseDuration: 0.42
+  attackTintStrength: 0.55
   dustColor: {r: 0.62, g: 0.58, b: 0.52, a: 1}
 --- !u!114 &503261465
 MonoBehaviour:
@@ -1402,15 +1408,16 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerAudio
   runFootsteps:
-  - {fileID: 8300000, guid: a1000000000000000000000000000001, type: 3}
-  - {fileID: 8300000, guid: a1000000000000000000000000000002, type: 3}
-  - {fileID: 8300000, guid: a1000000000000000000000000000003, type: 3}
+  - {fileID: 8300000, guid: 20661f796ef819c4eac94557d4a47b8d, type: 3}
+  - {fileID: 8300000, guid: 27ff289b762d100488cc7548a2e1523e, type: 3}
+  - {fileID: 8300000, guid: 9c8b505b670492b4386d8bb7b01f5fde, type: 3}
+  - {fileID: 8300000, guid: 331fab592bfde4a458dda4f86a72c6e6, type: 3}
   crouchFootsteps:
-  - {fileID: 8300000, guid: a1000000000000000000000000000004, type: 3}
-  - {fileID: 8300000, guid: a1000000000000000000000000000005, type: 3}
-  jumpClip: {fileID: 8300000, guid: a1000000000000000000000000000006, type: 3}
-  softLandClip: {fileID: 8300000, guid: a1000000000000000000000000000007, type: 3}
-  hardLandClip: {fileID: 8300000, guid: a1000000000000000000000000000008, type: 3}
+  - {fileID: 8300000, guid: 20661f796ef819c4eac94557d4a47b8d, type: 3}
+  - {fileID: 8300000, guid: 27ff289b762d100488cc7548a2e1523e, type: 3}
+  jumpClip: {fileID: 8300000, guid: 0e015625e452d8943937f3893f129f3f, type: 3}
+  softLandClip: {fileID: 8300000, guid: 3dc8691cf58a22546bc09fd8475ac03b, type: 3}
+  hardLandClip: {fileID: 8300000, guid: 3dc8691cf58a22546bc09fd8475ac03b, type: 3}
   airDashClip: {fileID: 8300000, guid: a1000000000000000000000000000009, type: 3}
   rollClip: {fileID: 8300000, guid: a1000000000000000000000000000010, type: 3}
   slideLoopClip: {fileID: 8300000, guid: a1000000000000000000000000000011, type: 3}
@@ -1418,12 +1425,12 @@ MonoBehaviour:
   dashJumpClip: {fileID: 8300000, guid: a1000000000000000000000000000013, type: 3}
   attack1SwingClip: {fileID: 8300000, guid: a1000000000000000000000000000014, type: 3}
   attack2SwingClip: {fileID: 8300000, guid: a1000000000000000000000000000015, type: 3}
-  attackHitClip: {fileID: 8300000, guid: a1000000000000000000000000000016, type: 3}
-  attackCritClip: {fileID: 8300000, guid: a1000000000000000000000000000017, type: 3}
-  hurtClip: {fileID: 8300000, guid: a1000000000000000000000000000018, type: 3}
-  deathClip: {fileID: 8300000, guid: a1000000000000000000000000000019, type: 3}
-  warpEnterClip: {fileID: 8300000, guid: a1000000000000000000000000000020, type: 3}
-  warpLoopClip: {fileID: 8300000, guid: a1000000000000000000000000000021, type: 3}
+  attackHitClip: {fileID: 8300000, guid: ed2bebde781cfe74abe77a73d8faa3f7, type: 3}
+  attackCritClip: {fileID: 8300000, guid: ebd4811a1b724cc459cef175b43b226a, type: 3}
+  hurtClip: {fileID: 8300000, guid: d227950a58f998440a067af8105ea211, type: 3}
+  deathClip: {fileID: 8300000, guid: adbfeb5ffa2b0d741b8d842743981927, type: 3}
+  warpEnterClip: {fileID: 8300000, guid: 7c8456b3c5bbbbb428a5904de60726d8, type: 3}
+  warpLoopClip: {fileID: 8300000, guid: 0c6b3530210d49549ab1c459aaef414c, type: 3}
   warpExitClip: {fileID: 8300000, guid: a1000000000000000000000000000022, type: 3}
   warpBlinkClip: {fileID: 8300000, guid: a1000000000000000000000000000023, type: 3}
   warpMarkClip: {fileID: 8300000, guid: a1000000000000000000000000000024, type: 3}
@@ -1436,6 +1443,81 @@ MonoBehaviour:
   runStepInterval: 0.25
   crouchStepInterval: 0.36
   pitchJitter: 0.06
+--- !u!114 &503261470
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 503261455}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d03bd9e70a4ed045a830e627c834ba7, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ElementWheel
+  openKey: 20
+  slots:
+  - element: 2
+    icon: {fileID: 21300000, guid: 77c173da7d6de494aa843f42a585a8dc, type: 3}
+    barStates:
+    - {fileID: 1462929818, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -1583134993, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 588352544, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -567920010, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -1999646275, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+  - element: 3
+    icon: {fileID: 21300000, guid: a2203e0e2f2842f4f91636913b4748dd, type: 3}
+    barStates:
+    - {fileID: 324085534, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 763358295, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1399854077, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -697772412, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -1796345164, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+  - element: 5
+    icon: {fileID: 21300000, guid: 6aa40656e0487a54fa649d7bd8a7c1f3, type: 3}
+    barStates:
+    - {fileID: 715012483, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1889636392, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1067580790, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1375017300, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 651459242, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+  - element: 4
+    icon: {fileID: 21300000, guid: f0dfd64b171c32d4ebd3d358221ef594, type: 3}
+    barStates:
+    - {fileID: -764558507, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1638070369, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 625869883, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 668257551, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1937288389, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+  - element: 1
+    icon: {fileID: 21300000, guid: aa937761725bf7b4cb266a0a55c988bc, type: 3}
+    barStates:
+    - {fileID: 203548850, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -1278623889, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: -1062505125, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1087711055, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+    - {fileID: 1308751498, guid: db8b5ce31d2f1ed44b0a5a7aad2956cf, type: 3}
+  radius: 215
+  iconSize: 96
+  barSize: {x: 126, y: 21}
+  barGap: 14
+  openTime: 0.13
+  startScale: 0.35
+  hoverScale: 1.25
+  hoverGlow: 0.55
+  hoverLerp: 14
+  centreDeadZone: 55
+  maxPerElement: 4
+  fullGlow: 0.45
+  fullGlowSpeed: 2.4
+  backdropColor: {r: 0.03, g: 0.03, b: 0.06, a: 0.55}
+  backdropScale: 1.75
+  blurBackground: 1
+  blurAmount: 0.55
+  blurRadius: 0.55
+  debugHoldOpen: 0
+  open: 0
+  hovered: 0
 --- !u!1 &547488965
 GameObject:
   m_ObjectHideFlags: 0
@@ -1979,6 +2061,7 @@ GameObject:
   - component: {fileID: 1616347220}
   - component: {fileID: 1616347219}
   - component: {fileID: 1616347221}
+  - component: {fileID: 1616347222}
   m_Layer: 0
   m_Name: GameSystems
   m_TagString: Untagged
@@ -2087,6 +2170,70 @@ MonoBehaviour:
   shadowColor: {r: 0.16, g: 0.14, b: 0.22, a: 1}
   sparkColor: {r: 0.85, g: 0.93, b: 1, a: 1}
   emberColor: {r: 1, g: 0.42, b: 0.12, a: 1}
+  walkSmokeFrames:
+  - {fileID: -1218171982, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 1095171908, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 2120231186, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: -95077564, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: -918346376, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 585992023, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 1661895464, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 1194133215, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  - {fileID: 398600858, guid: cc77abdd5a5276f42accc7910194d732, type: 3}
+  dashSmokeFrames:
+  - {fileID: -329269250, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: 718030109, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -923492961, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -788846493, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -776157662, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -1275331524, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: 479905927, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -1002560374, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  - {fileID: -2074926973, guid: bc3e2cc6c2db6f747847001a079e9866, type: 3}
+  landFrames:
+  - {fileID: 21300000, guid: 12c31bfa93ee3f64590a8257044748bc, type: 3}
+  - {fileID: 21300000, guid: b74d920ddf963a44f8655750e818b789, type: 3}
+  - {fileID: 21300000, guid: f216c19663fcff542ac2b94cf7925f2a, type: 3}
+  - {fileID: 21300000, guid: 4143efd67d7fef74aa73183d51817354, type: 3}
+  sparkleFrames:
+  - {fileID: 68100287, guid: 9a67bf1d633693c45b71e9e78584b724, type: 3}
+  - {fileID: 714781256, guid: 9a67bf1d633693c45b71e9e78584b724, type: 3}
+  - {fileID: -1051404859, guid: 9a67bf1d633693c45b71e9e78584b724, type: 3}
+  deathSplatterFrames:
+  - {fileID: 21300000, guid: 4e448cb434caa124a87d187615ae7d16, type: 3}
+  - {fileID: 21300000, guid: fd1e60b82f136de4e8b0e09d83523a71, type: 3}
+  - {fileID: 21300000, guid: aa50634935306fb44b8579a0b4847ffb, type: 3}
+  - {fileID: 21300000, guid: 387ec820f42c614468126965b1686c60, type: 3}
+  - {fileID: 21300000, guid: 7acb33a6c5cff0345b3ba2166668eda7, type: 3}
+  - {fileID: 21300000, guid: ab572f464fc26694692e4196557dafa0, type: 3}
+  - {fileID: 21300000, guid: 7b69bf079e997a846be8ee62a47941df, type: 3}
+  - {fileID: 21300000, guid: 9e20c845925c52d42a2e9beca6b4e331, type: 3}
+  - {fileID: 21300000, guid: 750489bcb5f97164e8990f457ff0b6f6, type: 3}
+  - {fileID: 21300000, guid: 2a64f09a4d8343146ad1d185ebbe2c2b, type: 3}
+  deathSplatterSize: 5.5
+  deathSplatterFps: 20
+  moteLength: 5.5
+  moteRiseSpeed: 3.2
+  moteSize: 0.16
+  moteLife: 1.1
+  moteHdrBoost: 2.2
+  orbTravelTime: 0.55
+  orbSizeMin: 0.25
+  orbSizeMax: 0.7
+  orbHdrBoost: 2
+  orbPoolSize: 48
+  smokeTint: {r: 1, g: 1, b: 1, a: 1}
+  walkSmokeSize: 2.6
+  walkSmokeFps: 22
+  walkSmokeRise: 0.25
+  dashSmokeSize: 5
+  dashSmokeFps: 20
+  dashSmokeRise: 0.45
+  landSizeMin: 3.4
+  landSizeMax: 6.5
+  landFps: 16
+  landRise: 1
+  spritePoolSize: 24
   worldScale: 1
 --- !u!114 &1616347221
 MonoBehaviour:
@@ -2122,6 +2269,20 @@ MonoBehaviour:
   maxPlacementAttempts: 30
   currentRound: 0
   spawnedEnemies: []
+--- !u!114 &1616347222
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1616347215}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a3cbe621c2031cf41aaf30cb1f38c860, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PhysicsLayers
+  ignorePlayerVsEnemy: 1
+  ignoreEnemyVsEnemy: 1
 --- !u!1 &1641524079
 GameObject:
   m_ObjectHideFlags: 0

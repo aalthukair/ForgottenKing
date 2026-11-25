@@ -29,6 +29,9 @@ public class SpriteFlash : MonoBehaviour
     public Color attackPulseColor = new Color(1f, 0.08f, 0.08f, 1f);
     [Tooltip("Seconds the attack startup pulse lasts.")]
     public float attackPulseDuration = 0.42f;
+    [Tooltip("How far the attack tell tints toward attackPulseColor. 0 = none, 1 = full colour. " +
+             "Keep it low: this is a wash over the sprite, not a repaint.")]
+    [Range(0f, 1f)] public float attackTintStrength = 0.55f;
 
     [Header("Death")]
     [Tooltip("Colour a corpse drains toward before it crumbles.")]
@@ -111,7 +114,16 @@ public class SpriteFlash : MonoBehaviour
     /// Desaturates toward dust first, then fades out, so the body visibly turns to ash
     /// rather than simply vanishing.
     /// </summary>
-    public void SetDeath(float progress)
+    public void SetDeath(float progress) => SetDeath(progress, Color.clear, 0f);
+
+    /// <summary>
+    /// Drive the corpse's decay, with an elemental glow layered on top.
+    ///
+    /// The glow does not ramp evenly to black: it guttters. Two incommensurate sines over
+    /// a squared falloff give an irregular flicker that dies out, like a fire running out
+    /// of fuel. Colour is pushed past 1 so a bloom override picks it up.
+    /// </summary>
+    public void SetDeath(float progress, Color glowColor, float glowIntensity)
     {
         if (flashMat == null) return;
         marked = false;
@@ -123,11 +135,30 @@ public class SpriteFlash : MonoBehaviour
         float fade = Mathf.Clamp01((progress - 0.6f) / 0.4f);
 
         var c = Color.Lerp(Color.white, dustColor, drain);
+
+        if (glowIntensity > 0f)
+        {
+            if (glowSeed == 0f) glowSeed = Random.Range(0f, 40f);
+            float decay = 1f - progress;
+            decay *= decay;                                   // slow at first, then drops away
+
+            float t = Time.unscaledTime;
+            float flicker = 0.55f
+                          + 0.28f * Mathf.Sin(t * 9.3f + glowSeed)
+                          + 0.17f * Mathf.Sin(t * 3.1f + glowSeed * 1.7f);
+            flicker = Mathf.Clamp01(flicker);
+
+            float glow = decay * flicker * glowIntensity;
+            c += glowColor * glow;                            // HDR: drives bloom
+        }
+
         c.a = 1f - fade;
         flashMat.SetColor(P_Color, c);
         flashMat.SetFloat(P_Blend, 1f);
         if (sr.sharedMaterial != flashMat) sr.sharedMaterial = flashMat;
     }
+
+    float glowSeed;
 
     void Update()
     {
@@ -144,16 +175,19 @@ public class SpriteFlash : MonoBehaviour
             if (attackPulseTimer > 0f && flashMat != null)
             {
                 float progress = 1f - Mathf.Clamp01(attackPulseTimer / Mathf.Max(attackPulseTotalDuration, 0.001f));
-                // Vivid double-beat crimson flash that stays bright red (never white or dark black)
-                float beat = Mathf.Abs(Mathf.Cos(progress * Mathf.PI * 1.5f));
-                Color brightRed = new Color(1f, 0.18f, 0.18f, 1f);
-                var c = Color.Lerp(activeAttackPulseColor, brightRed, beat * 0.55f);
-                c.a = 1f;
-                float texBlend = holdSolidRedAttack
-                    ? 0f
-                    : (progress < 0.45f ? 0f : Mathf.Lerp(0.12f, 0.35f, (progress - 0.45f) / 0.55f));
+
+                // A light wash of colour over the enemy's own art, rising and falling once.
+                // It used to repaint the sprite flat crimson (blend 0, alpha forced to 1),
+                // which read as a bright red blob rather than a tell.
+                float envelope = holdSolidRedAttack
+                    ? Mathf.Clamp01(progress * 6f)                      // rise, then hold
+                    : Mathf.Sin(Mathf.Clamp01(progress) * Mathf.PI);    // rise and fall
+
+                var c = Color.Lerp(Color.white, activeAttackPulseColor, envelope * attackTintStrength);
+                c.a = 1f;                       // tint the sprite, never fade it out
+
                 flashMat.SetColor(P_Color, c);
-                flashMat.SetFloat(P_Blend, texBlend);
+                flashMat.SetFloat(P_Blend, 1f); // keep the sprite's own texture, multiplied
                 if (sr.sharedMaterial != flashMat) sr.sharedMaterial = flashMat;
                 return;
             }

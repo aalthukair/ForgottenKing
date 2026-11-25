@@ -25,6 +25,7 @@ public class PlayerFX : MonoBehaviour
     BoxCollider box;
 
     bool wasGrounded = true;
+    bool wasDashing;
     float lastFallSpeed;
     float dustTimer;
 
@@ -56,7 +57,7 @@ public class PlayerFX : MonoBehaviour
 
         if (grounded && !wasGrounded)
         {
-            if (lastFallSpeed >= landMinSpeed) FXKit.LandPuff(Feet(), lastFallSpeed);
+            if (lastFallSpeed >= landMinSpeed) FXKit.LandPuff(Feet() + new Vector3(0, 1, 0), lastFallSpeed);
             if (audioFX != null) audioFX.PlayLand(lastFallSpeed);
             lastFallSpeed = 0f;
         }
@@ -65,6 +66,11 @@ public class PlayerFX : MonoBehaviour
             FXKit.JumpPuff(Feet());
         }
         wasGrounded = grounded;
+
+        // One bigger smoke kick on the frame a dash or roll starts.
+        bool dashing = controller.IsDashing;
+        if (dashing && !wasDashing) FXKit.DashPuff(Feet(), controller.Facing);
+        wasDashing = dashing;
 
         // Running dust, including the skid of a slide.
         bool skidding = controller.state == PlayerController.MoveState.Slide;

@@ -33,6 +33,26 @@ public struct DamageInfo
     }
 }
 
+/// <summary>
+/// The colour each element reads as. One place, so the corpse glow, the rising motes and
+/// the absorb stream always agree about what "Poison" looks like.
+/// </summary>
+public static class ElementColors
+{
+    public static Color Of(Element e)
+    {
+        switch (e)
+        {
+            case Element.Shadow:    return new Color(0.62f, 0.38f, 1.00f);
+            case Element.Fire:      return new Color(1.00f, 0.45f, 0.12f);
+            case Element.Ice:       return new Color(0.40f, 0.82f, 1.00f);
+            case Element.Poison:    return new Color(0.52f, 0.95f, 0.26f);
+            case Element.Lightning: return new Color(1.00f, 0.92f, 0.32f);
+            default:                return new Color(0.85f, 0.85f, 0.90f);
+        }
+    }
+}
+
 /// <summary>Anything an attack hitbox can hurt.</summary>
 public interface IDamageable
 {

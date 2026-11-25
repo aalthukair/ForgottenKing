@@ -29,6 +29,12 @@ public class Enemy : MonoBehaviour, IDamageable
     public float groundDamping = 12f;
 
     [Header("Death / Absorb")]
+    [Tooltip("How brightly the corpse glows in its element colour. Pushed past 1 for bloom.")]
+    public float corpseGlowIntensity = 1.5f;
+    [Tooltip("Seconds between rising motes just after death.")]
+    public float moteIntervalStart = 0.06f;
+    [Tooltip("Seconds between rising motes as the body is about to crumble.")]
+    public float moteIntervalEnd = 0.35f;
     [Tooltip("Seconds the body stays absorbable before it disappears.")]
     public float absorbWindow = 6f;
     [Tooltip("Seconds the death animation plays before the absorb window starts counting.")]
@@ -47,6 +53,13 @@ public class Enemy : MonoBehaviour, IDamageable
     public float attack2Knockback = 5f;
 
     [Header("Attack Telegraph")]
+    [Tooltip("Size of the glimmer at the enemy's head, in world units.")]
+    public float attackSparkleSize = 1.1f;
+    public float attackSparkleFps = 14f;
+    [Tooltip("Colour of the glimmer. Warm white reads as a glint off the blade or eye.")]
+    public Color attackSparkleColor = new Color(1f, 0.93f, 0.78f, 1f);
+    [Tooltip("How far down from the top of the collider the glimmer sits, as a fraction of height.")]
+    [Range(0f, 0.5f)] public float attackSparkleHeadInset = 0.12f;
     [Tooltip("Red pulse colour shown at the start of an enemy attack.")]
     public Color attackPulseColor = new Color(1f, 0.08f, 0.08f, 0.98f);
     [Tooltip("Seconds the red attack startup pulse lasts.")]
@@ -89,6 +102,7 @@ public class Enemy : MonoBehaviour, IDamageable
     static readonly int P_FlashColor = Shader.PropertyToID("_FlashColor");
     static readonly int P_UseTexColor = Shader.PropertyToID("_UseTexColor");
     float emberTimer;
+    float moteTimer;
     float stunTimer;
     float attackTimer;
     float attackElapsed;
@@ -189,13 +203,28 @@ public class Enemy : MonoBehaviour, IDamageable
 
             // Drain to dust across the absorb window, so the body visibly decays and you
             // can read how long is left to absorb it.
+            float decayProgress = Mathf.Clamp01((deadTimer - deathAnimTime) / Mathf.Max(absorbWindow, 0.01f));
             if (flash != null)
             {
-                float total = deathAnimTime + absorbWindow;
-                flash.SetDeath(Mathf.Clamp01((deadTimer - deathAnimTime) / Mathf.Max(absorbWindow, 0.01f)));
-                if (deadTimer >= total) Disappear();
+                flash.SetDeath(decayProgress, ElementColors.Of(element), corpseGlowIntensity);
+                if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
             }
             else if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
+
+            // Elemental motes rise off the body, thinning out as it decays - the visual
+            // clock on how long is left to absorb it.
+            if (CanAbsorb)
+            {
+                moteTimer -= Time.unscaledDeltaTime;
+                if (moteTimer <= 0f)
+                {
+                    float remaining = 1f - decayProgress;
+                    moteTimer = Mathf.Lerp(moteIntervalEnd, moteIntervalStart, remaining);
+                    var b = box != null ? box.bounds : new Bounds(transform.position, Vector3.one);
+                    FXKit.SoulMote(new Vector3(b.center.x, b.min.y + b.size.y * 0.25f, transform.position.z),
+                                   ElementColors.Of(element), remaining);
+                }
+            }
             return;
         }
 
@@ -226,7 +255,17 @@ public class Enemy : MonoBehaviour, IDamageable
 
     void FixedUpdate()
     {
-        if (dead) return;
+        if (dead)
+        {
+            // Bleed the corpse's slide so it settles where it lands rather than skating.
+            if (rb != null && !rb.isKinematic)
+            {
+                var dv = rb.linearVelocity;
+                dv.x = Mathf.MoveTowards(dv.x, 0f, groundDamping * 1.5f * Time.fixedDeltaTime);
+                rb.linearVelocity = dv;
+            }
+            return;
+        }
         if (IsLocomotionControlled && !IsStunned) return;
         // Bleed off knockback so a shoved enemy settles instead of sliding away.
         var v = rb.linearVelocity;
@@ -332,16 +371,24 @@ public class Enemy : MonoBehaviour, IDamageable
         StopAttackPulse();
         health = 0f;
         SetMarked(false);
-        GameFeel.Shake(0.2f);
+        GameFeel.Shake(0.3f);
         GameFeel.Hitstop(0.07f);
-        FXKit.DeathDust(box != null ? box.bounds.center : transform.position,
-                        box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
+        //FXKit.DeathDust(box != null ? box.bounds.center : transform.position, box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
+        FXKit.DeathSplatter(box != null ? box.bounds.center : transform.position);
         if (anim != null) anim.SetBool(H_IsDead, true);
         if (audioFX != null) audioFX.PlayDeath();
         if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
-        if (box != null) box.enabled = false;              // stop blocking the player
-        rb.linearVelocity = Vector3.zero;
-        rb.isKinematic = true;
+
+        // Stay physical so a body killed in mid-air falls and lands instead of hanging
+        // there. The collider stays on purely to meet the ground - PhysicsLayers stops
+        // characters colliding with each other, so a corpse never blocks anyone.
+        if (rb != null)
+        {
+            rb.isKinematic = false;
+            rb.useGravity = true;
+            // Keep a little of the death blow's momentum, then let gravity take it.
+            rb.linearVelocity = new Vector3(rb.linearVelocity.x * 0.35f, rb.linearVelocity.y, 0f);
+        }
     }
 
     void Disappear()
@@ -411,64 +458,28 @@ public class Enemy : MonoBehaviour, IDamageable
             ? Mathf.Max(0.38f, attackTimer)
             : Mathf.Max(0.38f, attackPulseDuration);
         activePulseDuration = duration;
-        Color vividRed = new Color(1f, 0.08f, 0.08f, 1f);
+
+        // A light wash of red, not a solid repaint - the enemy must still read as itself.
         if (flash != null)
-            flash.PulseAttackStart(vividRed, duration, stayRedDuringAttack);
+            flash.PulseAttackStart(attackPulseColor, duration, stayRedDuringAttack);
 
-        Vector3 center = box != null ? box.bounds.center : transform.position;
-        FXKit.EnemyAttackPulse(center, vividRed);
-
-        EnsureAttackPulseRing();
-        if (attackPulseRing != null)
-        {
-            attackPulseTimer = duration;
-            attackPulseRing.gameObject.SetActive(true);
-            UpdateAttackPulse(0f);
-        }
+        // The real tell is a short glimmer at the top of the sprite, roughly head height.
+        Vector3 head = box != null
+            ? new Vector3(box.bounds.center.x, box.bounds.max.y - box.bounds.size.y * attackSparkleHeadInset, transform.position.z)
+            : transform.position;
+        FXKit.Sparkle(head, attackSparkleSize, attackSparkleColor, attackSparkleFps);
     }
 
     void StopAttackPulse()
     {
         attackPulseTimer = 0f;
-        if (attackPulseRing != null)
-            attackPulseRing.gameObject.SetActive(false);
         if (flash != null)
             flash.CancelAttackPulse();
     }
 
-    void UpdateAttackPulse(float dt)
-    {
-        if (attackPulseTimer <= 0f || attackPulseRing == null) return;
-
-        attackPulseTimer -= dt;
-        if (attackPulseTimer <= 0f)
-        {
-            attackPulseTimer = 0f;
-            attackPulseRing.gameObject.SetActive(false);
-            return;
-        }
-
-        float total = Mathf.Max(0.01f, activePulseDuration > 0f ? activePulseDuration : attackPulseDuration);
-        float t = 1f - Mathf.Clamp01(attackPulseTimer / total);
-        float eased = 1f - (1f - t) * (1f - t);
-
-        float startDiameter = Mathf.Max(1.5f, attackPulseStartScale);
-        float endDiameter = Mathf.Max(5.8f, attackPulseEndScale);
-        float worldDiameter = Mathf.Lerp(startDiameter, endDiameter, eased);
-        float parentScaleX = Mathf.Max(0.001f, Mathf.Abs(transform.lossyScale.x));
-        float parentScaleY = Mathf.Max(0.001f, Mathf.Abs(transform.lossyScale.y));
-        float signX = transform.localScale.x < 0f ? -1f : 1f;
-        attackPulseRing.transform.localScale = new Vector3(
-            signX * (worldDiameter / parentScaleX),
-            worldDiameter / parentScaleY,
-            1f);
-
-        float alpha = Mathf.Pow(1f - t, 0.65f) * Mathf.Clamp01(t * 12f + 0.55f);
-        Color c = new Color(1f, 0.08f, 0.08f, alpha);
-        attackPulseRing.color = c;
-        if (attackPulseMat != null)
-            attackPulseMat.SetColor(P_FlashColor, c);
-    }
+    // The expanding ring indicator was removed: it read as a crosshair stamped on the
+    // enemy rather than a tell. The glimmer in TriggerAttackPulse replaces it.
+    void UpdateAttackPulse(float dt) { }
 
     void EnsureAttackPulseRing()
     {

@@ -264,6 +264,9 @@ MonoBehaviour:
   knockbackResistance: 0.7
   hitStunTime: 0.25
   groundDamping: 12
+  corpseGlowIntensity: 1.5
+  moteIntervalStart: 0.06
+  moteIntervalEnd: 0.35
   absorbWindow: 6
   deathAnimTime: 0.6
   attackHitbox: {fileID: 3287710996752868359}
@@ -272,8 +275,14 @@ MonoBehaviour:
   attack2Damage: 12
   attack1Knockback: 3
   attack2Knockback: 5
-  attackPulseColor: {r: 1, g: 0.08, b: 0.08, a: 0.98}
+  attackSparkleSize: 1.1
+  attackSparkleFps: 14
+  attackSparkleColor: {r: 1, g: 0.93, b: 0.78, a: 1}
+  attackSparkleHeadInset: 0.12
+  attackPulseColor: {r: 1, g: 0.3, b: 0.26, a: 1}
   attackPulseDuration: 0.42
+  stayRedDuringAttack: 0
+  useFullClipAttackDuration: 0
   attackPulseStartScale: 1.6
   attackPulseEndScale: 6.2
   flipWithScale: 1
@@ -394,10 +403,10 @@ MonoBehaviour:
   - {fileID: 8300000, guid: b2000000000000000000000000000001, type: 3}
   - {fileID: 8300000, guid: b2000000000000000000000000000002, type: 3}
   markedLoopClip: {fileID: 8300000, guid: b2000000000000000000000000000003, type: 3}
-  attack1SwingClip: {fileID: 8300000, guid: b2000000000000000000000000000004, type: 3}
-  attack2SwingClip: {fileID: 8300000, guid: b2000000000000000000000000000005, type: 3}
-  weaponHitClip: {fileID: 8300000, guid: b2000000000000000000000000000006, type: 3}
-  takeHitClip: {fileID: 8300000, guid: b2000000000000000000000000000007, type: 3}
+  attack1SwingClip: {fileID: 8300000, guid: 573aa6780a6a7c44cb395500bd3a1111, type: 3}
+  attack2SwingClip: {fileID: 8300000, guid: b7fb3c89fa300724da359228d59bbe7e, type: 3}
+  weaponHitClip: {fileID: 8300000, guid: ed2bebde781cfe74abe77a73d8faa3f7, type: 3}
+  takeHitClip: {fileID: 8300000, guid: d227950a58f998440a067af8105ea211, type: 3}
   deathClip: {fileID: 8300000, guid: b2000000000000000000000000000008, type: 3}
   ashDecayLoopClip: {fileID: 0}
   vaporizeClip: {fileID: 8300000, guid: b2000000000000000000000000000010, type: 3}
@@ -422,6 +431,12 @@ MonoBehaviour:
   aggroRange: 24
   farRange: 7.5
   meleeRange: 2.6
+  meleeHoldDist: 2.1
+  slotSpacing: 1.8
+  minPersonalSpace: 1.15
+  flankJumpRange: 6.5
+  separationRadius: 1.25
+  separationWeight: 1.8
   walkSpeed: 4.2
   walkAccel: 28
   jumpVelocity: 12.5
@@ -432,12 +447,19 @@ MonoBehaviour:
   attack1Cooldown: 1.1
   attack2Cooldown: 1.5
   jumpAttackRange: 3
+  mainAttackIsJumpOnPlayer: 0
+  jumpAttackMinRange: 0.5
+  jumpAttackMaxRange: 8.5
+  jumpAttackWindup: 0.22
   groundMask:
     serializedVersion: 2
     m_Bits: 192
   groundCheckDist: 0.12
   groundCastLift: 0.1
   minGroundNormalY: 0.5
+  minJumpElevation: 1.2
+  maxJumpElevation: 10.5
+  minDropElevation: 1.5
 --- !u!114 &1905281481916078634
 MonoBehaviour:
   m_ObjectHideFlags: 0
