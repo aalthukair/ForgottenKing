@@ -33,6 +33,8 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     public float hitKnockback = 7f;
     [Tooltip("Seconds of invulnerability after being hit, so one enemy cannot lock you down.")]
     public float invulnTime = 0.45f;
+    [Tooltip("Seconds the blood-red screen edge effect lasts when hurt.")]
+    public float hurtVignetteDuration = 0.3f;
 
     [Header("Weapon")]
     [Tooltip("The HitBox child. Toggled by the attack animations, not by this script.")]
@@ -44,13 +46,14 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     public bool dead;
 
     PlayerController controller;
+    PlayerAudio audioFX;
     TimeWarp warp;
     Animator anim;
-    Camera cam;
     float attackTimer;      // > 0 while a swing is still playing
     float comboTimer;       // grace after a swing to continue the string
     float invulnTimer;
     bool queuedSwing;       // a click made during a swing, fired when it ends
+    bool isExecutionSwing;  // true while the time-warp execution swing clip is playing
     float[] swingDurations;
 
     /// <summary>True while a swing is playing. Plants movement and locks facing.</summary>
@@ -69,9 +72,9 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     void Awake()
     {
         controller = GetComponent<PlayerController>();
+        audioFX = GetComponent<PlayerAudio>();
         warp = GetComponent<TimeWarp>();
         anim = GetComponentInChildren<Animator>();
-        cam = Camera.main;
         health = maxHealth;
 
         if (attackHitbox != null)
@@ -107,6 +110,12 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             attackTimer -= Time.deltaTime;
             if (attackTimer <= 0f)
             {
+                if (isExecutionSwing)
+                {
+                    isExecutionSwing = false;
+                    if (attackHitbox != null) attackHitbox.SetForceSuppressed(false);
+                }
+
                 // Swing finished. A click made during it fires now rather than being lost.
                 if (queuedSwing)
                 {
@@ -143,9 +152,9 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     {
         if (dead) return;
         if (controller != null && controller.IsStunned) return;
-        // Left click belongs to the warp while it is held - it teleports or marks there,
-        // so it must not also swing.
-        if (warp != null && warp.IsSlowing) return;
+        // Left click belongs to the warp while it is held or executing a teleport strike,
+        // so it must not also start a normal swing.
+        if (warp != null && (warp.IsSlowing || warp.IsExecuting)) return;
 
         if (attackTimer > chainLead) { queuedSwing = true; return; }
         if (attackTimer > 0f) { attackTimer = 0f; queuedSwing = false; }
@@ -155,19 +164,48 @@ public class PlayerCombat : MonoBehaviour, IDamageable
 
     void StartSwing()
     {
-        FaceMouse();   // only ever called between swings, so facing cannot flip mid-attack
+        if (controller != null) controller.FaceLatestMoveDirection();
 
-        anim.SetInteger(H_AttackIndex, comboIndex);
+        isExecutionSwing = false;
+        if (attackHitbox != null)
+        {
+            attackHitbox.SetForceSuppressed(false);
+            attackHitbox.ClearIgnoredTargets();
+        }
+
+        int currentSwing = comboIndex;
+        anim.SetInteger(H_AttackIndex, currentSwing);
         anim.SetTrigger(H_Attack);
 
-        attackTimer = swingDurations[Mathf.Clamp(comboIndex, 0, swingDurations.Length - 1)];
+        attackTimer = swingDurations[Mathf.Clamp(currentSwing, 0, swingDurations.Length - 1)];
         comboTimer = 0f;
         comboIndex = (comboIndex + 1) % Mathf.Max(1, comboLength);
 
         int dir = controller != null ? controller.Facing : 1;
         FXKit.Swipe(transform.position + new Vector3(dir * 1.3f, -1.6f, 0f), dir);
+        if (audioFX != null) audioFX.PlayAttackSwing(currentSwing);
 
         if (controller != null) controller.IsAttacking = true;
+    }
+
+    /// <summary>
+    /// Called when a time-warp teleport begins/ends so no in-progress weapon hitbox can hit
+    /// enemies along the teleport path.
+    /// </summary>
+    public void SetTeleportSuppressed(bool suppressed)
+    {
+        if (suppressed)
+        {
+            attackTimer = 0f;
+            queuedSwing = false;
+            isExecutionSwing = false;
+            if (controller != null) controller.IsAttacking = false;
+        }
+        if (attackHitbox != null)
+        {
+            attackHitbox.SetForceSuppressed(suppressed || isExecutionSwing);
+            if (suppressed) attackHitbox.gameObject.SetActive(false);
+        }
     }
 
     /// <summary>
@@ -179,10 +217,20 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     {
         if (target == null || target.IsDead) return;
 
-        anim.SetInteger(H_AttackIndex, comboIndex);
+        isExecutionSwing = true;
+        if (attackHitbox != null)
+        {
+            attackHitbox.SetForceSuppressed(true);
+            attackHitbox.SuppressForSwing();
+            attackHitbox.IgnoreTargetForSwing(target);
+            attackHitbox.gameObject.SetActive(false);
+        }
+
+        int currentSwing = comboIndex;
+        anim.SetInteger(H_AttackIndex, currentSwing);
         anim.SetTrigger(H_Attack);
+        attackTimer = swingDurations[Mathf.Clamp(currentSwing, 0, swingDurations.Length - 1)];
         comboIndex = (comboIndex + 1) % Mathf.Max(1, comboLength);
-        attackTimer = swingDurations[Mathf.Clamp(comboIndex, 0, swingDurations.Length - 1)];
 
         float dmg = (attackHitbox != null ? attackHitbox.damage : 10f) * damageMultiplier;
         target.TakeDamage(new DamageInfo
@@ -190,27 +238,9 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             amount = dmg,
             sourcePoint = transform.position,
             knockback = attackHitbox != null ? attackHitbox.knockback : 4f,
-            isCritical = true,
+            isCritical = false,
             attacker = gameObject
         });
-    }
-
-    /// <summary>
-    /// If the cursor is on the player's other side, turn before swinging rather than
-    /// attacking backwards.
-    /// </summary>
-    void FaceMouse()
-    {
-        if (cam == null) cam = Camera.main;
-        if (cam == null || controller == null) return;
-
-        var mouse = Mouse.current;
-        if (mouse == null) return;
-
-        float mouseX = mouse.position.ReadValue().x;
-        float playerX = cam.WorldToScreenPoint(transform.position).x;
-        int want = mouseX >= playerX ? 1 : -1;
-        if (want != controller.Facing) controller.SetFacing(want);
     }
 
     public void TakeDamage(DamageInfo info)
@@ -224,6 +254,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         GameFeel.Flash(gameObject);
         GameFeel.Hitstop(0.08f);
         GameFeel.Shake(0.25f);
+        HurtScreenFX.Flash(hurtVignetteDuration);
 
         // Getting hit breaks the string and cancels the swing in progress.
         comboIndex = 0;
@@ -242,11 +273,43 @@ public class PlayerCombat : MonoBehaviour, IDamageable
             if (anim != null) anim.SetBool(H_IsDead, true);
             if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
             if (controller != null) controller.ApplyStun(999f, Vector2.zero);
+            if (audioFX != null) audioFX.PlayDeath();
             return;
         }
 
         if (anim != null) anim.SetTrigger(H_Hit);
+        if (audioFX != null) audioFX.PlayHurt();
         if (controller != null)
             controller.ApplyStun(hitStunTime, new Vector2(push * hitKnockback, hitKnockback * 0.35f));
+    }
+
+    /// <summary>
+    /// Called when an enemy pushes the player away to save itself after taking hits.
+    /// Cancels any active swing and pushes the player back by <paramref name="distance"/> units.
+    /// </summary>
+    public void OnPushedByEnemy(int pushDirection, float distance, float duration, float upwardLift, float extraStun, float damage = 0f, GameObject pusher = null)
+    {
+        if (dead) return;
+
+        // Cancel any active or queued attack swing immediately.
+        comboIndex = 0;
+        attackTimer = 0f;
+        queuedSwing = false;
+        comboTimer = 0f;
+        if (controller != null) controller.IsAttacking = false;
+        if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+
+        if (damage > 0f && invulnTimer <= 0f)
+        {
+            health = Mathf.Max(1f, health - damage);
+            invulnTimer = invulnTime;
+            GameFeel.Flash(gameObject);
+            HurtScreenFX.Flash(hurtVignetteDuration);
+        }
+
+        if (anim != null) anim.SetTrigger(H_Hit);
+        if (audioFX != null) audioFX.PlayHurt();
+        if (controller != null)
+            controller.ApplyPush(pushDirection, distance, duration, upwardLift, extraStun);
     }
 }

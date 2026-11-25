@@ -29,6 +29,12 @@ public class Enemy : MonoBehaviour, IDamageable
     public float groundDamping = 12f;
 
     [Header("Death / Absorb")]
+    [Tooltip("How brightly the corpse glows in its element colour. Pushed past 1 for bloom.")]
+    public float corpseGlowIntensity = 1.5f;
+    [Tooltip("Seconds between rising motes just after death.")]
+    public float moteIntervalStart = 0.06f;
+    [Tooltip("Seconds between rising motes as the body is about to crumble.")]
+    public float moteIntervalEnd = 0.35f;
     [Tooltip("Seconds the body stays absorbable before it disappears.")]
     public float absorbWindow = 6f;
     [Tooltip("Seconds the death animation plays before the absorb window starts counting.")]
@@ -39,6 +45,33 @@ public class Enemy : MonoBehaviour, IDamageable
     public AttackHitbox attackHitbox;
     [Tooltip("How many attack animations this enemy has (Attack1, Attack2, ...).")]
     public int attackCount = 2;
+    [Tooltip("Damage dealt by Attack1 (nearby melee strike).")]
+    public float attack1Damage = 1f;
+    [Tooltip("Damage dealt by Attack2 (jumping strike).")]
+    public float attack2Damage = 12f;
+    public float attack1Knockback = 3f;
+    public float attack2Knockback = 5f;
+
+    [Header("Attack Telegraph")]
+    [Tooltip("Size of the glimmer at the enemy's head, in world units.")]
+    public float attackSparkleSize = 1.1f;
+    public float attackSparkleFps = 14f;
+    [Tooltip("Colour of the glimmer. Warm white reads as a glint off the blade or eye.")]
+    public Color attackSparkleColor = new Color(1f, 0.93f, 0.78f, 1f);
+    [Tooltip("How far down from the top of the collider the glimmer sits, as a fraction of height.")]
+    [Range(0f, 0.5f)] public float attackSparkleHeadInset = 0.12f;
+    [Tooltip("Red pulse colour shown at the start of an enemy attack.")]
+    public Color attackPulseColor = new Color(1f, 0.08f, 0.08f, 0.98f);
+    [Tooltip("Seconds the red attack startup pulse lasts.")]
+    public float attackPulseDuration = 0.42f;
+    [Tooltip("Keep the enemy solid red for the entire duration of the attack rather than only pulsing at the start.")]
+    public bool stayRedDuringAttack = false;
+    [Tooltip("Use the full animation clip length for attackTimer instead of clamping to 0.53s.")]
+    public bool useFullClipAttackDuration = false;
+    [Tooltip("Starting world diameter of the expanding red attack indicator ring.")]
+    public float attackPulseStartScale = 1.6f;
+    [Tooltip("Ending world diameter of the expanding red attack indicator ring.")]
+    public float attackPulseEndScale = 6.2f;
 
     [Header("Facing")]
     public bool flipWithScale = true;
@@ -57,19 +90,34 @@ public class Enemy : MonoBehaviour, IDamageable
     Animator anim;
     SpriteRenderer sr;
     SpriteFlash flash;
+    EnemyAudio audioFX;
+    EnemyPush pushDefense;
     Transform marker;
     float markerBaseY;
+    SpriteRenderer attackPulseRing;
+    Material attackPulseMat;
+    float attackPulseTimer;
+    float activePulseDuration;
+    static Sprite sharedAttackPulseSprite;
+    static readonly int P_FlashColor = Shader.PropertyToID("_FlashColor");
+    static readonly int P_UseTexColor = Shader.PropertyToID("_UseTexColor");
     float emberTimer;
+    float moteTimer;
     float stunTimer;
+    float attackTimer;
+    float attackElapsed;
     float deadTimer;
     float baseScaleX = 1f;
     int facing = -1;              // soldiers are authored facing right; -1 looks left
+    float[] attackDurations;
 
     static readonly int H_Speed       = Animator.StringToHash("Speed");
     static readonly int H_Hit         = Animator.StringToHash("HitTrigger");
     static readonly int H_Attack      = Animator.StringToHash("AttackTrigger");
     static readonly int H_AttackIndex = Animator.StringToHash("AttackIndex");
     static readonly int H_IsDead      = Animator.StringToHash("IsDead");
+    static readonly int H_StateAttack1 = Animator.StringToHash("Attack1");
+    static readonly int H_StateAttack2 = Animator.StringToHash("Attack2");
 
     // --- IDamageable ---
     public bool IsDead => dead;
@@ -80,6 +128,17 @@ public class Enemy : MonoBehaviour, IDamageable
     public bool CanAbsorb => dead && deadTimer >= deathAnimTime && deadTimer < deathAnimTime + absorbWindow;
     public float AbsorbTimeRemaining => Mathf.Max(0f, deathAnimTime + absorbWindow - deadTimer);
     public bool IsStunned => stunTimer > 0f;
+    public bool IsAttacking => !dead && !IsStunned && attackTimer > 0f && IsInAttackAnimationState();
+    /// <summary>
+    /// True once the attack has visibly started drawing the blade and showing the red pulse,
+    /// and while the attack animation is actively playing (never while merely jumping/falling/walking).
+    /// </summary>
+    public bool IsInActiveAttack => IsAttacking && attackElapsed >= 0.08f;
+    public int CurrentAttackIndex { get; private set; }
+    public float CurrentAttackDamage => CurrentAttackIndex == 0 ? attack1Damage : attack2Damage;
+    public float CurrentAttackKnockback => CurrentAttackIndex == 0 ? attack1Knockback : attack2Knockback;
+    /// <summary>Set by EnemyAI when it is actively driving horizontal velocity.</summary>
+    public bool IsLocomotionControlled { get; set; }
 
     void Awake()
     {
@@ -88,6 +147,10 @@ public class Enemy : MonoBehaviour, IDamageable
         anim = GetComponentInChildren<Animator>();
         sr = GetComponentInChildren<SpriteRenderer>();
         flash = GetComponentInChildren<SpriteFlash>();
+        if (flash == null && sr != null) flash = sr.gameObject.AddComponent<SpriteFlash>();
+        audioFX = GetComponent<EnemyAudio>();
+        pushDefense = GetComponent<EnemyPush>();
+        if (pushDefense == null) pushDefense = gameObject.AddComponent<EnemyPush>();
         baseScaleX = Mathf.Abs(transform.localScale.x);
         health = maxHealth;
 
@@ -99,11 +162,40 @@ public class Enemy : MonoBehaviour, IDamageable
             attackHitbox.owner = gameObject;
             attackHitbox.gameObject.SetActive(false);
         }
+
+        CacheAttackDurations();
+    }
+
+    void CacheAttackDurations()
+    {
+        attackDurations = new float[Mathf.Max(2, attackCount)];
+        for (int i = 0; i < attackDurations.Length; i++) attackDurations[i] = 0.6f;
+
+        if (anim == null || anim.runtimeAnimatorController == null) return;
+        foreach (var clip in anim.runtimeAnimatorController.animationClips)
+        {
+            if (clip.name == "Attack1") attackDurations[0] = clip.length;
+            else if (clip.name == "Attack2") attackDurations[1] = clip.length;
+        }
     }
 
     void Update()
     {
         if (stunTimer > 0f) stunTimer -= Time.deltaTime;
+        if (attackTimer > 0f)
+        {
+            attackElapsed += Time.deltaTime;
+            attackTimer -= Time.deltaTime;
+            if (attackTimer <= 0f)
+            {
+                attackElapsed = 0f;
+                if (stayRedDuringAttack)
+                    StopAttackPulse();
+                if (attackHitbox != null)
+                    attackHitbox.gameObject.SetActive(false);
+            }
+        }
+        UpdateAttackPulse(Time.deltaTime);
 
         if (dead)
         {
@@ -111,13 +203,28 @@ public class Enemy : MonoBehaviour, IDamageable
 
             // Drain to dust across the absorb window, so the body visibly decays and you
             // can read how long is left to absorb it.
+            float decayProgress = Mathf.Clamp01((deadTimer - deathAnimTime) / Mathf.Max(absorbWindow, 0.01f));
             if (flash != null)
             {
-                float total = deathAnimTime + absorbWindow;
-                flash.SetDeath(Mathf.Clamp01((deadTimer - deathAnimTime) / Mathf.Max(absorbWindow, 0.01f)));
-                if (deadTimer >= total) Disappear();
+                flash.SetDeath(decayProgress, ElementColors.Of(element), corpseGlowIntensity);
+                if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
             }
             else if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
+
+            // Elemental motes rise off the body, thinning out as it decays - the visual
+            // clock on how long is left to absorb it.
+            if (CanAbsorb)
+            {
+                moteTimer -= Time.unscaledDeltaTime;
+                if (moteTimer <= 0f)
+                {
+                    float remaining = 1f - decayProgress;
+                    moteTimer = Mathf.Lerp(moteIntervalEnd, moteIntervalStart, remaining);
+                    var b = box != null ? box.bounds : new Bounds(transform.position, Vector3.one);
+                    FXKit.SoulMote(new Vector3(b.center.x, b.min.y + b.size.y * 0.25f, transform.position.z),
+                                   ElementColors.Of(element), remaining);
+                }
+            }
             return;
         }
 
@@ -148,7 +255,18 @@ public class Enemy : MonoBehaviour, IDamageable
 
     void FixedUpdate()
     {
-        if (dead) return;
+        if (dead)
+        {
+            // Bleed the corpse's slide so it settles where it lands rather than skating.
+            if (rb != null && !rb.isKinematic)
+            {
+                var dv = rb.linearVelocity;
+                dv.x = Mathf.MoveTowards(dv.x, 0f, groundDamping * 1.5f * Time.fixedDeltaTime);
+                rb.linearVelocity = dv;
+            }
+            return;
+        }
+        if (IsLocomotionControlled && !IsStunned) return;
         // Bleed off knockback so a shoved enemy settles instead of sliding away.
         var v = rb.linearVelocity;
         v.x = Mathf.MoveTowards(v.x, 0f, groundDamping * Time.fixedDeltaTime);
@@ -197,6 +315,13 @@ public class Enemy : MonoBehaviour, IDamageable
 
         health -= info.amount;
         stunTimer = hitStunTime;
+        attackTimer = 0f;
+        attackElapsed = 0f;
+        StopAttackPulse();
+        if (anim != null) anim.ResetTrigger(H_Attack);
+        if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+
+        bool triggeredPush = pushDefense != null && pushDefense.ProcessHit(info, ref health);
 
         GameFeel.Impact(gameObject, info.isCritical);
 
@@ -205,34 +330,70 @@ public class Enemy : MonoBehaviour, IDamageable
         facing = -push;
         ApplyFacing();
 
-        float force = info.knockback * (1f - knockbackResistance);
-        var v = rb.linearVelocity;
-        v.x = push * force;
-        rb.linearVelocity = v;
+        if (triggeredPush && pushDefense.clearEnemyStunOnPush)
+        {
+            stunTimer = 0f;
+            var v = rb.linearVelocity;
+            v.x = 0f;
+            rb.linearVelocity = v;
+            var ai = GetComponent<EnemyAI>();
+            if (ai != null) ai.OnDefensivePushTriggered();
+        }
+        else
+        {
+            float force = info.knockback * (1f - knockbackResistance);
+            var v = rb.linearVelocity;
+            v.x = push * force;
+            rb.linearVelocity = v;
+        }
 
-        if (health <= 0f) Die();
-        else if (anim != null) anim.SetTrigger(H_Hit);
+        if (health <= 0f)
+        {
+            if (info.attacker != null)
+            {
+                var warp = info.attacker.GetComponent<TimeWarp>();
+                if (warp != null) warp.OnEnemyKilled();
+            }
+            Die();
+        }
+        else
+        {
+            if (!triggeredPush && anim != null) anim.SetTrigger(H_Hit);
+            if (audioFX != null) audioFX.PlayTakeHit();
+        }
     }
 
     void Die()
     {
         dead = true;
         deadTimer = 0f;
+        attackTimer = 0f;
+        StopAttackPulse();
         health = 0f;
         SetMarked(false);
-        GameFeel.Shake(0.2f);
+        GameFeel.Shake(0.3f);
         GameFeel.Hitstop(0.07f);
-        FXKit.DeathDust(box != null ? box.bounds.center : transform.position,
-                        box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
+        //FXKit.DeathDust(box != null ? box.bounds.center : transform.position, box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
+        FXKit.DeathSplatter(box != null ? box.bounds.center : transform.position);
         if (anim != null) anim.SetBool(H_IsDead, true);
+        if (audioFX != null) audioFX.PlayDeath();
         if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
-        if (box != null) box.enabled = false;              // stop blocking the player
-        rb.linearVelocity = Vector3.zero;
-        rb.isKinematic = true;
+
+        // Stay physical so a body killed in mid-air falls and lands instead of hanging
+        // there. The collider stays on purely to meet the ground - PhysicsLayers stops
+        // characters colliding with each other, so a corpse never blocks anyone.
+        if (rb != null)
+        {
+            rb.isKinematic = false;
+            rb.useGravity = true;
+            // Keep a little of the death blow's momentum, then let gravity take it.
+            rb.linearVelocity = new Vector3(rb.linearVelocity.x * 0.35f, rb.linearVelocity.y, 0f);
+        }
     }
 
     void Disappear()
     {
+        if (audioFX != null) audioFX.PlayVaporize();
         gameObject.SetActive(false);
     }
 
@@ -247,14 +408,149 @@ public class Enemy : MonoBehaviour, IDamageable
         return e;
     }
 
-    /// <summary>Swing. Wired for later AI; the hitbox window lives in the attack clips.</summary>
+    /// <summary>Swing. Hitbox window lives in the attack clips.</summary>
     public void Attack(int index = -1)
     {
         if (dead || IsStunned) return;
         if (anim == null) return;
         int pick = index >= 0 ? index : Random.Range(0, Mathf.Max(1, attackCount));
+        CurrentAttackIndex = pick;
+        float clipLen = (attackDurations != null && pick < attackDurations.Length) ? attackDurations[pick] : 0.6f;
+        // End the active attack state when the slash finishes (0.52s) rather than lingering into idle recovery,
+        // unless the enemy is configured to use the full clip duration (e.g. jump-pounce attacks).
+        attackTimer = (useFullClipAttackDuration || stayRedDuringAttack) ? clipLen : Mathf.Min(clipLen, 0.53f);
+        attackElapsed = 0f;
+
+        if (attackHitbox != null)
+        {
+            attackHitbox.gameObject.SetActive(false);
+            attackHitbox.damage = CurrentAttackDamage;
+            attackHitbox.knockback = CurrentAttackKnockback;
+        }
+
+        anim.ResetTrigger(H_Hit);
         anim.SetInteger(H_AttackIndex, pick);
         anim.SetTrigger(H_Attack);
+        TriggerAttackPulse();
+        if (audioFX != null) audioFX.PlayAttackSwing(pick);
+    }
+
+    bool IsInAttackAnimationState()
+    {
+        if (anim == null) return true;
+        // Immediately after SetTrigger(H_Attack), allow 0.08s for the Animator to enter the transition
+        if (attackElapsed < 0.08f) return true;
+        var state = anim.GetCurrentAnimatorStateInfo(0);
+        if (state.shortNameHash == H_StateAttack1 || state.shortNameHash == H_StateAttack2)
+            return true;
+        if (anim.IsInTransition(0))
+        {
+            var next = anim.GetNextAnimatorStateInfo(0);
+            if (next.shortNameHash == H_StateAttack1 || next.shortNameHash == H_StateAttack2)
+                return true;
+        }
+        return false;
+    }
+
+    void TriggerAttackPulse()
+    {
+        float duration = stayRedDuringAttack
+            ? Mathf.Max(0.38f, attackTimer)
+            : Mathf.Max(0.38f, attackPulseDuration);
+        activePulseDuration = duration;
+
+        // A light wash of red, not a solid repaint - the enemy must still read as itself.
+        if (flash != null)
+            flash.PulseAttackStart(attackPulseColor, duration, stayRedDuringAttack);
+
+        // The real tell is a short glimmer at the top of the sprite, roughly head height.
+        Vector3 head = box != null
+            ? new Vector3(box.bounds.center.x, box.bounds.max.y - box.bounds.size.y * attackSparkleHeadInset, transform.position.z)
+            : transform.position;
+        FXKit.Sparkle(head, attackSparkleSize, attackSparkleColor, attackSparkleFps);
+    }
+
+    void StopAttackPulse()
+    {
+        attackPulseTimer = 0f;
+        if (flash != null)
+            flash.CancelAttackPulse();
+    }
+
+    // The expanding ring indicator was removed: it read as a crosshair stamped on the
+    // enemy rather than a tell. The glimmer in TriggerAttackPulse replaces it.
+    void UpdateAttackPulse(float dt) { }
+
+    void EnsureAttackPulseRing()
+    {
+        if (attackPulseRing != null) return;
+        var go = new GameObject("AttackPulseIndicator");
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = new Vector3(
+            box != null ? box.center.x : 0f,
+            box != null ? box.center.y + 0.06f : 0.1f,
+            -0.45f);
+
+        attackPulseRing = go.AddComponent<SpriteRenderer>();
+        attackPulseRing.sprite = GetAttackPulseSprite();
+        var shader = Shader.Find("ForgottenKing/SpriteFlash");
+        if (shader != null)
+        {
+            attackPulseMat = new Material(shader) { hideFlags = HideFlags.DontSave };
+            attackPulseMat.SetFloat(P_UseTexColor, 0f);
+            attackPulseMat.SetColor(P_FlashColor, new Color(1f, 0.08f, 0.08f, 1f));
+            attackPulseRing.sharedMaterial = attackPulseMat;
+        }
+        attackPulseRing.sortingOrder = (sr != null ? sr.sortingOrder : 0) + 50;
+        go.SetActive(false);
+    }
+
+    static Sprite GetAttackPulseSprite()
+    {
+        if (sharedAttackPulseSprite != null) return sharedAttackPulseSprite;
+        const int size = 128;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+        {
+            hideFlags = HideFlags.DontSave,
+            wrapMode = TextureWrapMode.Clamp,
+            filterMode = FilterMode.Bilinear
+        };
+
+        float c = size * 0.5f;
+        for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            float u = (x + 0.5f - c) / c;
+            float v = (y + 0.5f - c) / c;
+            float d = Mathf.Sqrt(u * u + v * v);
+            // Bold outer danger ring + inner pulse ring + bright crimson core glint
+            float outerRing = 1f - Mathf.Clamp01(Mathf.Abs(d - 0.80f) / 0.16f);
+            outerRing *= outerRing;
+            float innerRing = (1f - Mathf.Clamp01(Mathf.Abs(d - 0.46f) / 0.12f)) * 0.75f;
+            float coreGlow = Mathf.Clamp01(1f - d / 0.90f) * 0.42f;
+            // Cross flare along horizontal & vertical axes for a sharp anime/samurai blade-draw glint
+            float flareH = Mathf.Clamp01(1f - Mathf.Abs(v) / 0.08f) * Mathf.Clamp01(1f - Mathf.Abs(u) / 0.98f) * 0.85f;
+            float flareV = Mathf.Clamp01(1f - Mathf.Abs(u) / 0.08f) * Mathf.Clamp01(1f - Mathf.Abs(v) / 0.85f) * 0.65f;
+            float a = d > 1f ? 0f : Mathf.Clamp01(outerRing + innerRing + coreGlow + Mathf.Max(flareH, flareV));
+            tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+        }
+        tex.Apply();
+
+        sharedAttackPulseSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+        sharedAttackPulseSprite.hideFlags = HideFlags.DontSave;
+        return sharedAttackPulseSprite;
+    }
+
+    void OnDestroy()
+    {
+        if (attackPulseMat != null) Destroy(attackPulseMat);
+    }
+
+    public void SetFacing(int dir)
+    {
+        if (dir == 0) return;
+        facing = dir > 0 ? 1 : -1;
+        ApplyFacing();
     }
 
     void ApplyFacing()

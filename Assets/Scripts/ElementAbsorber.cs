@@ -22,6 +22,16 @@ public class ElementAbsorber : MonoBehaviour
     [Tooltip("How much of one element must be banked before its ability unlocks.")]
     public int unlockThreshold = 3;
 
+    [Header("Siphon Stream")]
+    [Tooltip("Seconds between orb bursts when the channel starts.")]
+    public float orbIntervalStart = 0.085f;
+    [Tooltip("Seconds between orb bursts as the channel completes - faster, so it builds.")]
+    public float orbIntervalEnd = 0.03f;
+    [Tooltip("Orbs per burst once the channel is nearly done.")]
+    public float orbsPerBurstAtEnd = 3f;
+    [Tooltip("Orbs released the moment the body is drained.")]
+    public int finishBurst = 18;
+
     [Header("Debug (read-only)")]
     public float holdProgress;
     public string nearestBody = "none";
@@ -31,6 +41,7 @@ public class ElementAbsorber : MonoBehaviour
     /// <summary>Raised on every successful absorb. (element, amount)</summary>
     public System.Action<Element, int> onAbsorbed;
 
+    float orbTimer;
     readonly Dictionary<Element, int> banked = new Dictionary<Element, int>();
     readonly HashSet<Element> unlocked = new HashSet<Element>();
 
@@ -49,13 +60,34 @@ public class ElementAbsorber : MonoBehaviour
         if (!holding)
         {
             holdProgress = 0f;
+            orbTimer = 0f;
             return;
         }
 
         holdProgress += Time.deltaTime;
+
+        // Stream element-coloured circles out of the body while channelling. The rate
+        // climbs as the siphon completes, so the pull visibly intensifies.
+        var bounds = target.GetComponent<BoxCollider>();
+        Vector3 source = bounds != null ? bounds.bounds.center : target.transform.position;
+        Color col = ElementColors.Of(target.element);
+
+        orbTimer -= Time.unscaledDeltaTime;
+        if (orbTimer <= 0f)
+        {
+            float t = Mathf.Clamp01(holdProgress / Mathf.Max(holdTime, 0.01f));
+            orbTimer = Mathf.Lerp(orbIntervalStart, orbIntervalEnd, t);
+            int burst = Mathf.RoundToInt(Mathf.Lerp(1f, orbsPerBurstAtEnd, t));
+            for (int i = 0; i < burst; i++) FXKit.AbsorbOrb(source, transform, col);
+        }
+
         if (holdProgress < holdTime) return;
 
         holdProgress = 0f;
+        orbTimer = 0f;
+
+        // A final pull of orbs as the body gives up its element.
+        for (int i = 0; i < finishBurst; i++) FXKit.AbsorbOrb(source, transform, col);
         var element = target.Absorb(out int value);
         if (element == Element.None) return;
 

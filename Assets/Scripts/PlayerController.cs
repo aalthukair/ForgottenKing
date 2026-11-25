@@ -108,6 +108,7 @@ public class PlayerController : MonoBehaviour
     BoxCollider box;
     SpriteRenderer sr;
     Animator anim;
+    PlayerAudio audioFX;
 
     // --- input ---
     float inputX;
@@ -118,6 +119,7 @@ public class PlayerController : MonoBehaviour
     bool grounded;
     bool blockLeft, blockRight;
     int facing = 1;
+    int lastMoveDir = 1;
     float coyoteCounter, jumpBufferCounter;
     float dashTimer, dashCdTimer, dashJumpTimer;
     float queuedSlideSpeed;
@@ -128,6 +130,12 @@ public class PlayerController : MonoBehaviour
     float stunTimer;
     Vector2 pendingKnockback;
     bool hasPendingKnockback;
+    float pushTimer;
+    float pushDurationTotal;
+    float pushTargetDistance;
+    int pushDirection;
+    float pushInitialVelY;
+    bool hasPendingPush;
     readonly RaycastHit[] groundHits = new RaycastHit[8];
     readonly RaycastHit[] wallHits = new RaycastHit[8];
 
@@ -147,7 +155,9 @@ public class PlayerController : MonoBehaviour
     public bool IsDashing => dashing;
     public bool IsGrounded => grounded;
     public int Facing => facing;
-    public bool IsStunned => stunTimer > 0f;
+    public int LastMoveDir => lastMoveDir;
+    public bool IsStunned => stunTimer > 0f || pushTimer > 0f;
+    public bool IsBeingPushed => pushTimer > 0f;
 
     /// <summary>Set by PlayerCombat while a swing is playing. Plants the knight and locks facing.</summary>
     public bool IsAttacking { get; set; }
@@ -156,7 +166,14 @@ public class PlayerController : MonoBehaviour
     public void SetFacing(int dir)
     {
         facing = dir >= 0 ? 1 : -1;
+        lastMoveDir = facing;
         ApplyFacing();
+    }
+
+    /// <summary>Turn the knight to face the latest 'a' or 'd' movement direction.</summary>
+    public void FaceLatestMoveDirection()
+    {
+        SetFacing(lastMoveDir);
     }
 
     /// <summary>
@@ -175,12 +192,33 @@ public class PlayerController : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Push the player horizontally by an exact world-unit distance over the given duration.
+    /// Used when an enemy pushes the player back to save itself after taking hits.
+    /// </summary>
+    public void ApplyPush(int direction, float distance, float duration, float upwardVelocity = 0f, float extraStun = 0f)
+    {
+        pushDirection = direction >= 0 ? 1 : -1;
+        pushTargetDistance = Mathf.Max(0f, distance);
+        pushDurationTotal = Mathf.Max(0.05f, duration);
+        pushTimer = pushDurationTotal;
+        pushInitialVelY = upwardVelocity;
+        hasPendingPush = true;
+        hasPendingKnockback = false;
+
+        stunTimer = Mathf.Max(stunTimer, pushDurationTotal + Mathf.Max(0f, extraStun));
+        dashing = false;
+        sliding = false;
+        SetFacing(-pushDirection);
+    }
+
     void Awake()
     {
         rb   = GetComponent<Rigidbody>();
         box  = GetComponent<BoxCollider>();
         sr   = GetComponentInChildren<SpriteRenderer>();
         anim = GetComponentInChildren<Animator>();
+        audioFX = GetComponent<PlayerAudio>();
         baseScaleX = Mathf.Abs(transform.localScale.x);
 
         rb.useGravity = false;   // we integrate our own, so Dash can ignore it
@@ -190,22 +228,27 @@ public class PlayerController : MonoBehaviour
 
         // PhysX default friction (0.6) cancels the velocity we write each FixedUpdate the
         // moment we rest on the floor, so the knight would not move on the ground at all.
-        if (box.sharedMaterial == null)
+        // Always enforce zero friction even if an unconfigured PhysicsMaterial asset was
+        // assigned on the BoxCollider in the Inspector.
+        box.sharedMaterial = new PhysicsMaterial("PlayerFrictionless")
         {
-            box.sharedMaterial = new PhysicsMaterial("PlayerFrictionless")
-            {
-                dynamicFriction = 0f,
-                staticFriction = 0f,
-                bounciness = 0f,
-                frictionCombine = PhysicsMaterialCombine.Minimum,
-                bounceCombine = PhysicsMaterialCombine.Minimum
-            };
-        }
+            dynamicFriction = 0f,
+            staticFriction = 0f,
+            bounciness = 0f,
+            frictionCombine = PhysicsMaterialCombine.Minimum,
+            bounceCombine = PhysicsMaterialCombine.Minimum
+        };
     }
 
     void Update()
     {
         ReadInput();
+
+        if (!dashing && !sliding && !IsAttacking && Mathf.Abs(inputX) > 0.01f && wallLockTimer <= 0f)
+        {
+            facing = lastMoveDir;
+            ApplyFacing();
+        }
 
         if (jumpPressed) jumpBufferCounter = jumpBuffer;
         else jumpBufferCounter -= Time.deltaTime;
@@ -213,7 +256,8 @@ public class PlayerController : MonoBehaviour
         if (dashCdTimer > 0f) dashCdTimer -= Time.deltaTime;
         if (dashJumpTimer > 0f) dashJumpTimer -= Time.deltaTime;
         if (wallLockTimer > 0f) wallLockTimer -= Time.deltaTime;
-        if (stunTimer > 0f) stunTimer -= Time.deltaTime;
+        if (stunTimer > 0f && !(rb != null && rb.isKinematic && pushTimer > 0f))
+            stunTimer -= Time.deltaTime;
 
         if (dashPressed && dashCdTimer <= 0f && !dashing) StartDash();
 
@@ -231,8 +275,29 @@ public class PlayerController : MonoBehaviour
         var kb = Keyboard.current;
         if (kb != null)
         {
-            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed)  inputX -= 1f;
-            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) inputX += 1f;
+            bool aPressed = kb.aKey.isPressed || kb.leftArrowKey.isPressed;
+            bool dPressed = kb.dKey.isPressed || kb.rightArrowKey.isPressed;
+            bool aDown = kb.aKey.wasPressedThisFrame || kb.leftArrowKey.wasPressedThisFrame;
+            bool dDown = kb.dKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame;
+
+            if (aDown) lastMoveDir = -1;
+            if (dDown) lastMoveDir = 1;
+
+            if (aPressed && dPressed)
+            {
+                inputX = lastMoveDir;
+            }
+            else if (aPressed)
+            {
+                inputX = -1f;
+                lastMoveDir = -1;
+            }
+            else if (dPressed)
+            {
+                inputX = 1f;
+                lastMoveDir = 1;
+            }
+
             jumpPressed |= kb.spaceKey.wasPressedThisFrame;
             jumpHeld    |= kb.spaceKey.isPressed;
             dashPressed |= kb.leftShiftKey.wasPressedThisFrame;
@@ -243,14 +308,22 @@ public class PlayerController : MonoBehaviour
         if (gp != null)
         {
             float gx = gp.leftStick.x.ReadValue();
-            if (Mathf.Abs(gx) > 0.2f) inputX += gx;
+            if (Mathf.Abs(gx) > 0.2f)
+            {
+                inputX += gx;
+                lastMoveDir = gx > 0f ? 1 : -1;
+            }
             jumpPressed |= gp.buttonSouth.wasPressedThisFrame;
             jumpHeld    |= gp.buttonSouth.isPressed;
             dashPressed |= gp.rightShoulder.wasPressedThisFrame || gp.buttonWest.wasPressedThisFrame;
             crouchHeld  |= gp.buttonEast.isPressed;
         }
 
-        if (Mathf.Abs(debugMoveX) > 0.01f) inputX = debugMoveX;
+        if (Mathf.Abs(debugMoveX) > 0.01f)
+        {
+            inputX = debugMoveX;
+            lastMoveDir = debugMoveX > 0f ? 1 : -1;
+        }
         if (debugCrouch) crouchHeld = true;
         if (debugDash) { dashPressed = true; debugDash = false; }
         if (debugJump) { jumpPressed = true; jumpHeld = true; debugJump = false; }
@@ -267,6 +340,8 @@ public class PlayerController : MonoBehaviour
 
     void FixedUpdate()
     {
+        if (rb.isKinematic) return;
+
         float dt = Time.fixedDeltaTime;
 
         var v = rb.linearVelocity;
@@ -274,6 +349,41 @@ public class PlayerController : MonoBehaviour
         velY = v.y;
 
         Probe();
+        UpdateOneWayPlatforms();
+
+        if (pushTimer > 0f)
+        {
+            if (hasPendingPush)
+            {
+                if (pushInitialVelY > 0f) velY = pushInitialVelY;
+                hasPendingPush = false;
+            }
+
+            if (BlockedAhead(pushDirection))
+            {
+                velX = 0f;
+                pushTimer = 0f;
+            }
+            else
+            {
+                float prevProgress = 1f - Mathf.Clamp01(pushTimer / pushDurationTotal);
+                pushTimer = Mathf.Max(0f, pushTimer - dt);
+                float nextProgress = 1f - Mathf.Clamp01(pushTimer / pushDurationTotal);
+
+                // Quadratic ease-out whose discrete step differences sum to pushTargetDistance.
+                float prevEase = 1f - (1f - prevProgress) * (1f - prevProgress);
+                float nextEase = 1f - (1f - nextProgress) * (1f - nextProgress);
+                float stepDist = pushTargetDistance * (nextEase - prevEase);
+
+                velX = dt > 0.0001f ? pushDirection * (stepDist / dt) : 0f;
+                if (pushTimer <= 0f) velX = 0f;
+            }
+
+            TickGravity(dt);
+            rb.linearVelocity = new Vector3(velX, velY, 0f);
+            ResolveState();
+            return;
+        }
 
         if (hasPendingKnockback)
         {
@@ -310,7 +420,7 @@ public class PlayerController : MonoBehaviour
 
         // IsAttacking locks facing: a swing commits to the direction it started in.
         if (!dashing && !sliding && !IsAttacking && Mathf.Abs(inputX) > 0.01f && wallLockTimer <= 0f)
-            facing = inputX > 0f ? 1 : -1;
+            facing = lastMoveDir;
         ApplyFacing();
 
         ResolveState();
@@ -475,6 +585,22 @@ public class PlayerController : MonoBehaviour
     {
         if (jumpBufferCounter <= 0f) return;
 
+        // Platform drop-through: Crouch + Jump while grounded on a OneWayPlatform
+        if (grounded && crouchHeld)
+        {
+            OneWayPlatform plat = GetStandingOneWayPlatform();
+            if (plat != null)
+            {
+                plat.DropThrough(box, 0.45f);
+                velY = -3.5f;
+                jumpBufferCounter = 0f;
+                coyoteCounter = 0f;
+                grounded = false;
+                sliding = false;
+                return;
+            }
+        }
+
         // Coyote wins over a wall: having just run off a ledge that happens to sit
         // beside a wall should still give the ordinary jump.
         if (coyoteCounter <= 0f)
@@ -486,7 +612,8 @@ public class PlayerController : MonoBehaviour
         velY = Mathf.Sqrt(2f * gravity * Mathf.Max(jumpHeight, 0.01f));
 
         // Dash-jump: jumping shortly after a roll keeps momentum and adds forward speed.
-        if (dashJumpTimer > 0f && !BlockedAhead(facing))
+        bool isDashJump = dashJumpTimer > 0f && !BlockedAhead(facing);
+        if (isDashJump)
         {
             velX = facing * (maxRunSpeed + dashJumpBoost);
             dashJumpTimer = 0f;
@@ -496,6 +623,35 @@ public class PlayerController : MonoBehaviour
         coyoteCounter = 0f;
         sliding = false;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayJump(isDashJump);
+    }
+
+    OneWayPlatform GetStandingOneWayPlatform()
+    {
+        for (int i = 0; i < groundHits.Length; i++)
+        {
+            if (groundHits[i].collider != null)
+            {
+                var plat = groundHits[i].collider.GetComponent<OneWayPlatform>();
+                if (plat != null) return plat;
+            }
+        }
+        if (box != null)
+        {
+            return OneWayPlatform.GetPlatformUnder(transform.position, 1.5f);
+        }
+        return null;
+    }
+
+    void UpdateOneWayPlatforms()
+    {
+        if (box == null) return;
+        float vy = velY;
+        for (int i = 0; i < OneWayPlatform.ActivePlatforms.Count; i++)
+        {
+            var p = OneWayPlatform.ActivePlatforms[i];
+            if (p != null) p.UpdatePassThrough(box, vy);
+        }
     }
 
     void TickGravity(float dt)
@@ -519,6 +675,7 @@ public class PlayerController : MonoBehaviour
         if (BlockedAhead(dir)) return;   // nose against something solid: refuse
 
         facing = dir;
+        lastMoveDir = dir;
         dashCdTimer = dashCooldown;
 
         // Dashing out of a crouch goes straight into a boosted slide, never a roll.
@@ -534,6 +691,7 @@ public class PlayerController : MonoBehaviour
         dashStartedGrounded = grounded;
         dashTimer = dashDuration;
         sliding = false;
+        if (audioFX != null) audioFX.PlayDash(dashStartedGrounded);
     }
 
     void TickDash(float dt)
@@ -569,10 +727,12 @@ public class PlayerController : MonoBehaviour
         velX = away * wallJumpAway;
         velY = wallJumpUp;
         facing = away;
+        lastMoveDir = away;
         wallLockTimer = wallJumpLockTime;
         jumpBufferCounter = 0f;
         coyoteCounter = 0f;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayWallJump();
         return true;
     }
 
@@ -596,6 +756,7 @@ public class PlayerController : MonoBehaviour
         coyoteCounter = 0f;
         sliding = false;
         if (anim != null) anim.SetTrigger(H_Jump);
+        if (audioFX != null) audioFX.PlayJump(true);
     }
 
     void EndDash()

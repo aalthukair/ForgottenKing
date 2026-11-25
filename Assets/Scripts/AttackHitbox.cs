@@ -34,6 +34,10 @@ public class AttackHitbox : MonoBehaviour
     public System.Action<IDamageable, bool> onHit;
 
     readonly HashSet<IDamageable> hitThisSwing = new HashSet<IDamageable>();
+    readonly HashSet<IDamageable> ignoredNextEnable = new HashSet<IDamageable>();
+    bool suppressThisSwing;
+    bool suppressNextEnable;
+    bool forceSuppressed;
     BoxCollider box;
 
     void Awake()
@@ -44,7 +48,58 @@ public class AttackHitbox : MonoBehaviour
     }
 
     // Switched on by the animation: a new swing begins.
-    void OnEnable() => hitThisSwing.Clear();
+    void OnEnable()
+    {
+        hitThisSwing.Clear();
+        suppressThisSwing = suppressNextEnable || forceSuppressed;
+        suppressNextEnable = false;
+        if (ignoredNextEnable.Count > 0)
+        {
+            foreach (var target in ignoredNextEnable)
+                hitThisSwing.Add(target);
+            ignoredNextEnable.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Prevents this hitbox from hitting <paramref name="target"/> during the current or
+    /// next animation-enabled swing window (used when damage was already applied directly,
+    /// such as a teleportation execution strike).
+    /// </summary>
+    public void IgnoreTargetForSwing(IDamageable target)
+    {
+        if (target == null) return;
+        hitThisSwing.Add(target);
+        ignoredNextEnable.Add(target);
+    }
+
+    /// <summary>
+    /// Suppresses all hitbox hits for the current and next animation-enabled swing window.
+    /// Used when an execution strike applies damage directly to a single target.
+    /// </summary>
+    public void SuppressForSwing()
+    {
+        suppressThisSwing = true;
+        suppressNextEnable = true;
+    }
+
+    /// <summary>
+    /// Hard-suppresses all hitbox overlap checks while true (e.g. while zipping through enemies during a teleport).
+    /// </summary>
+    public void SetForceSuppressed(bool suppressed)
+    {
+        forceSuppressed = suppressed;
+        if (suppressed)
+            suppressThisSwing = true;
+    }
+
+    /// <summary>Clears any queued ignored targets before starting a normal manual swing.</summary>
+    public void ClearIgnoredTargets()
+    {
+        ignoredNextEnable.Clear();
+        suppressThisSwing = false;
+        suppressNextEnable = false;
+    }
 
     // Detection is an explicit overlap test rather than OnTrigger callbacks. Two reasons:
     // a Rigidbody resting on the floor falls asleep and stops generating trigger events,
@@ -52,7 +107,7 @@ public class AttackHitbox : MonoBehaviour
     // produces no Enter event at all.
     void FixedUpdate()
     {
-        if (box == null) return;
+        if (box == null || forceSuppressed || suppressThisSwing) return;
 
         Vector3 worldCentre = transform.TransformPoint(box.center);
         Vector3 halfExtents = Vector3.Scale(box.size, transform.lossyScale) * 0.5f;
