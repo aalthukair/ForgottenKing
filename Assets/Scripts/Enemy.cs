@@ -389,6 +389,10 @@ public class Enemy : MonoBehaviour, IDamageable
             // Keep a little of the death blow's momentum, then let gravity take it.
             rb.linearVelocity = new Vector3(rb.linearVelocity.x * 0.35f, rb.linearVelocity.y, 0f);
         }
+        if (Application.isPlaying)
+        {
+            EnemyFlankCoordinator.Instance?.OnEnemyKilled(this);
+        }
     }
 
     void Disappear()

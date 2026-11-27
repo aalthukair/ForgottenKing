@@ -92,6 +92,9 @@ GameObject:
   - component: {fileID: 1905281481916078632}
   - component: {fileID: 1905281481916078633}
   - component: {fileID: 1905281481916078634}
+  - component: {fileID: 3715953209060347223}
+  - component: {fileID: -594512605986387520}
+  - component: {fileID: 4448887849740421645}
   m_Layer: 9
   m_Name: Enemy
   m_TagString: Enemy
@@ -108,7 +111,7 @@ Transform:
   m_GameObject: {fileID: 3188622148516605112}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 6, y: 2.22549, z: -9}
+  m_LocalPosition: {x: 6, y: 2.22549, z: 0}
   m_LocalScale: {x: 7.8431373, y: 7.8431373, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -428,6 +431,15 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 4f8b2c1d9e3a47b69c1d2e3f4a5b6c7d, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EnemyAI
+  targetAxis: 0
+  samePathThresholdPercent: 90
+  sharedPathNodePenalty: 15000
+  maxAlternatePathRetries: 2
+  entryReachDistance: 1.25
+  currentQueuedTarget: {fileID: 0}
+  assignedPlatformEntryTarget: {fileID: 0}
+  assignedSlot: 0
+  assignedTargetTransform: {fileID: 0}
   aggroRange: 24
   farRange: 7.5
   meleeRange: 2.6
@@ -439,7 +451,7 @@ MonoBehaviour:
   separationWeight: 1.8
   walkSpeed: 4.2
   walkAccel: 28
-  jumpVelocity: 12.5
+  jumpVelocity: 15
   dashSpeed: 14
   dashDuration: 0.42
   dashCooldown: 1.6
@@ -486,3 +498,87 @@ MonoBehaviour:
   pushHitstop: 0.05
   currentHitCount: 0
   lethalSavesUsed: 0
+--- !u!114 &3715953209060347223
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 373b52eb9bf8c40f785bb6947a1aee66, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: AstarPathfindingProject::Pathfinding.Seeker
+  version: 1
+  drawGizmos: 1
+  detailedGizmos: 0
+  startEndModifier:
+    addPoints: 0
+    exactStartPoint: 3
+    exactEndPoint: 3
+    useRaycasting: 0
+    mask:
+      serializedVersion: 2
+      m_Bits: 4294967295
+    useGraphRaycasting: 0
+  traversableTags: -1
+  tagPenalties: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000i
+  graphMask:
+    value: -1
+--- !u!114 &-594512605986387520
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f6eb1402c17e84a9282a7f0f62eb584f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: AstarPathfindingProject::Pathfinding.AIPath
+  version: 5
+  radius: 0.5
+  height: 2
+  canMove: 1
+  maxSpeed: 3
+  gravity: {x: NaN, y: NaN, z: NaN}
+  groundMask:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  centerOffsetCompatibility: NaN
+  repathRateCompatibility: NaN
+  canSearchCompability: 0
+  orientation: 1
+  enableRotation: 0
+  autoRepath:
+    mode: 2
+    interval: 0.5
+    sensitivity: 10
+    maximumInterval: 2
+    visualizeSensitivity: 0
+  targetCompatibility: {fileID: 0}
+  maxAcceleration: -2.5
+  rotationSpeed: 360
+  slowdownDistance: 0.6
+  pickNextWaypointDist: 2
+  endReachedDistance: 0.2
+  alwaysDrawGizmos: 0
+  slowWhenNotFacingTarget: 1
+  whenCloseToDestination: 0
+  constrainInsideGraph: 0
+--- !u!114 &4448887849740421645
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3188622148516605112}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c9679e68a0f1144e79c664d9a11ca121, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: AstarPathfindingProject::Pathfinding.AIDestinationSetter
+  version: 1
+  target: {fileID: 0}
