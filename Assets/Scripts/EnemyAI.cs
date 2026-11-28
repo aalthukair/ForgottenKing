@@ -6,11 +6,10 @@ using Pathfinding;
 /// Autonomous AI for the Martial Hero enemy:
 /// - Maintains a Priority Target Queue:
 ///   1. Priority 0 (Platform Entry): If on a different platform from the player, ALWAYS targets the assigned PlatformEntries
-///      target point first (randomly and evenly distributed among enemies targeting that platform). If on the same platform,
-///      targets an unvisited PlatformEntries point only if it is closer than the player.
-///   2. Priority 1 (Player Directional Target): Once the platform entry is reached/dequeued (or on the same platform when
-///      the player is closer), targets the assigned Player directional point (Left/Right for Horizontal enemies, Top/Down for Vertical).
-/// - Ensures no two enemies follow the same A* path (rerouting when path overlap exceeds the similarity slider percentage).
+///      approach path first (prioritizing the shortest route to the player while avoiding >= X% path overlap with other enemies).
+///   2. Priority 1 (Player Directional Target): Once the platform entry is reached/dequeued (or on the same platform),
+///      targets the assigned Player directional point (Left/Right for Horizontal enemies, Top/Down for Vertical).
+/// - Ensures no more than one enemy follows the same path when overlap >= X% (EnemyFlankCoordinator.samePathThresholdPercent).
 /// - Walks toward the active queued target when near; jumps and dashes when far away.
 /// - Uses Attack1 (1 damage) in melee range, and Attack2 while jumping toward the player.
 /// </summary>
@@ -66,7 +65,7 @@ public class EnemyAI : MonoBehaviour
     [Header("Target & Path Diversity")]
     [Tooltip("Which directional targets on the player this enemy can be assigned to (Enemy 1 = Horizontal: Left or Right).")]
     public EnemyTargetAxis targetAxis = EnemyTargetAxis.Horizontal;
-    [Tooltip("If this enemy's path overlaps more than this percentage with another enemy's path, it is considered the same path and will reroute.")]
+    [Tooltip("Fallback overlap percentage if no EnemyFlankCoordinator is present; overridden by EnemyFlankCoordinator.samePathThresholdPercent when coordinated.")]
     [Range(0f, 100f)]
     public float samePathThresholdPercent = 90f;
     [Tooltip("Traversal cost penalty added to shared path nodes when rerouting away from a duplicate path.")]
@@ -197,6 +196,8 @@ public class EnemyAI : MonoBehaviour
     public Collider LastGroundCollider => lastGroundCollider;
     public PlatformEntries CurrentAssignedPlatform => currentAssignedPlatform;
     public int CurrentAssignedEntryIndex => currentAssignedEntryIndex;
+    public IReadOnlyList<PlatformEntries.EntryWaypointStep> ActiveEntryPath => assignedEntryPath;
+    public int ActiveEntryStepIndex => activeEntryStepIndex;
     public bool IsFollowingDetourPlatform => isFollowingDetourPlatform;
     public float FeetY => box != null ? box.bounds.min.y : transform.position.y;
     public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
@@ -315,7 +316,7 @@ public class EnemyAI : MonoBehaviour
         bool isSamePath = coordinator.TryCheckAndRegisterPath(
             this,
             p.path,
-            samePathThresholdPercent,
+            coordinator.samePathThresholdPercent,
             overlappingNodesBuffer,
             out bool shouldDetour);
 
@@ -354,6 +355,70 @@ public class EnemyAI : MonoBehaviour
     public void SetAssignedTarget(PlayerTargetSlot slot, Transform slotTransform)
     {
         SetAssignedPlayerTarget(slot, slotTransform);
+    }
+
+    /// <summary>
+    /// Sets Priority 0 in the target queue using a pre-resolved waypoint path from <see cref="EnemyFlankCoordinator"/>,
+    /// preserving K-shortest diverse routes without re-collapsing to the single shortest route.
+    /// </summary>
+    public void SetAssignedPlatformPath(
+        PlatformEntries platform,
+        int entryIndex,
+        IReadOnlyList<PlatformEntries.EntryWaypointStep> resolvedSteps)
+    {
+        isFollowingDetourPlatform = false;
+        detourAvoidPlatform = null;
+
+        if (platform == null || entryIndex < 0)
+        {
+            ClearAssignedEntryPath();
+            RebuildPriorityQueueAndApplyTarget(true);
+            return;
+        }
+
+        if (resolvedSteps == null || resolvedSteps.Count == 0)
+        {
+            SetAssignedPlatformEntry(platform, entryIndex);
+            return;
+        }
+
+        // Preserve mid-path progress if the remaining waypoint sequence is already identical
+        if (currentAssignedPlatform == platform &&
+            currentAssignedEntryIndex == entryIndex &&
+            activeEntryStepIndex < assignedEntryPath.Count &&
+            assignedEntryPath.Count - activeEntryStepIndex == resolvedSteps.Count)
+        {
+            bool identicalRemaining = true;
+            for (int i = 0; i < resolvedSteps.Count; i++)
+            {
+                if (assignedEntryPath[activeEntryStepIndex + i].target != resolvedSteps[i].target)
+                {
+                    identicalRemaining = false;
+                    break;
+                }
+            }
+            if (identicalRemaining)
+            {
+                SyncActiveEntryTargetFromPath();
+                RebuildPriorityQueueAndApplyTarget(false);
+                return;
+            }
+        }
+
+        currentAssignedPlatform = platform;
+        currentAssignedEntryIndex = entryIndex;
+        activeEntryStepIndex = 0;
+        assignedEntryPath.Clear();
+        for (int i = 0; i < resolvedSteps.Count; i++)
+        {
+            if (resolvedSteps[i].target != null)
+            {
+                assignedEntryPath.Add(resolvedSteps[i]);
+            }
+        }
+
+        SyncActiveEntryTargetFromPath();
+        RebuildPriorityQueueAndApplyTarget(true);
     }
 
     /// <summary>
@@ -602,9 +667,33 @@ public class EnemyAI : MonoBehaviour
                 completedPlatformEntries.Clear();
                 EnemyFlankCoordinator.Instance.NotifyEnemyPlatformStateChanged(this);
             }
-            // If we landed on an intermediate linked platform along our current path (or any alternative linked branch),
-            // re-resolve from here so earlier climb sub-entries are skipped without losing our assigned destination entry.
-            else if (landedPlatform != null &&
+            // If we landed on an intermediate linked platform along our current path,
+            // advance past already-traversed steps on that platform while preserving our distinct K-shortest route.
+            else if (!isFollowingDetourPlatform &&
+                landedPlatform != null &&
+                currentAssignedPlatform != null &&
+                landedPlatform != currentAssignedPlatform &&
+                currentAssignedEntryIndex >= 0 &&
+                IsPlatformInRemainingPath(landedPlatform))
+            {
+                int nextIdx = activeEntryStepIndex;
+                while (nextIdx < assignedEntryPath.Count && assignedEntryPath[nextIdx].ownerPlatform != landedPlatform)
+                {
+                    nextIdx++;
+                }
+                while (nextIdx + 1 < assignedEntryPath.Count && assignedEntryPath[nextIdx + 1].ownerPlatform == landedPlatform)
+                {
+                    nextIdx++;
+                }
+                if (nextIdx < assignedEntryPath.Count)
+                {
+                    activeEntryStepIndex = nextIdx;
+                }
+                SyncActiveEntryTargetFromPath();
+            }
+            // If we are following a detour and landed on an intermediate linked branch, re-resolve from here.
+            else if (isFollowingDetourPlatform &&
+                landedPlatform != null &&
                 currentAssignedPlatform != null &&
                 landedPlatform != currentAssignedPlatform &&
                 currentAssignedEntryIndex >= 0 &&
@@ -616,13 +705,13 @@ public class EnemyAI : MonoBehaviour
                     transform.position,
                     landedPlatform,
                     assignedEntryPath,
-                    isFollowingDetourPlatform ? detourAvoidPlatform : null);
+                    detourAvoidPlatform);
                 activeEntryStepIndex = 0;
                 SyncActiveEntryTargetFromPath();
             }
             else if (!isFollowingDetourPlatform)
             {
-                // Landing on a new platform resets completed entries for other platforms and notifies the coordinator
+                // Landing on an unexpected platform resets completed entries and triggers fresh shortest-diverse routing
                 completedPlatformEntries.Clear();
                 EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
             }

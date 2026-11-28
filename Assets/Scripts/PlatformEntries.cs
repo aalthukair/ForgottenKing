@@ -64,6 +64,17 @@ public class PlatformEntries : MonoBehaviour
         public bool isPlatformMainEntry;
     }
 
+    /// <summary>
+    /// A candidate multi-platform or sub-entry route to a platform entry, ordered by total travel cost.
+    /// </summary>
+    public class CandidatePlatformPath
+    {
+        public PlatformEntries targetPlatform;
+        public int targetEntryIndex;
+        public List<EntryWaypointStep> steps = new List<EntryWaypointStep>();
+        public float totalCost;
+    }
+
     public static readonly List<PlatformEntries> ActivePlatformEntries = new List<PlatformEntries>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -892,6 +903,10 @@ public class PlatformEntries : MonoBehaviour
             int currIdx = current.Item2;
             Vector3 currPos = currPe.entries[currIdx].position;
 
+            // Never traverse out of or across another entry of the targeted platform (an entry of the targeted platform is only valid as the final step)
+            if (currPe == this)
+                continue;
+
             // Intra-platform walking transitions
             if (currPe.entries != null)
             {
@@ -920,6 +935,10 @@ public class PlatformEntries : MonoBehaviour
                 if (edge.targetPlatform == null || edge.targetPlatform.entries == null) continue;
                 if (edge.targetEntryIndex < 0 || edge.targetEntryIndex >= edge.targetPlatform.entries.Count) continue;
                 if (edge.targetPlatform.entries[edge.targetEntryIndex] == null) continue;
+
+                // Never enter another entry of the targeted platform in the middle of the path
+                if (edge.targetPlatform == this && edge.targetEntryIndex != targetEntryIndex)
+                    continue;
 
                 // Never traverse through avoidIntermediatePlatform as an intermediate stop
                 if (avoidIntermediatePlatform != null &&
@@ -991,7 +1010,796 @@ public class PlatformEntries : MonoBehaviour
             }
         }
 
+        if (ContainsTargetPlatformEntryBeforeEnd(this, outSteps))
+        {
+            outSteps.Clear();
+            return false;
+        }
+
         return outSteps.Count > 0;
+    }
+
+    /// <summary>
+    /// Returns true if any step before the final step in <paramref name="steps"/> is an entry of <paramref name="targetPlatform"/>.
+    /// Entries of the targeted platform are only valid as the final element in the queue.
+    /// </summary>
+    public static bool ContainsTargetPlatformEntryBeforeEnd(
+        PlatformEntries targetPlatform,
+        IReadOnlyList<EntryWaypointStep> steps)
+    {
+        if (targetPlatform == null || steps == null || steps.Count <= 1)
+            return false;
+
+        for (int i = 0; i < steps.Count - 1; i++)
+        {
+            EntryWaypointStep step = steps[i];
+            if (step.target == null) continue;
+            if (step.isPlatformMainEntry && step.ownerPlatform == targetPlatform)
+                return true;
+            if (targetPlatform.TryGetEntryIndex(step.target, out _))
+                return true;
+        }
+        return false;
+    }
+
+    struct GraphChainStep
+    {
+        public PlatformEntries pe;
+        public int idx;
+        public PlatformGraphEdge? incomingEdge;
+        public float stepCost;
+    }
+
+    /// <summary>
+    /// Computes the percentage of waypoint overlap between two resolved platform paths:
+    /// shared unique waypoints divided by the smaller path's unique waypoint count * 100.
+    /// </summary>
+    public static float ComputeWaypointPathSimilarityPercent(
+        IReadOnlyList<EntryWaypointStep> pathA,
+        IReadOnlyList<EntryWaypointStep> pathB)
+    {
+        if (pathA == null || pathB == null || pathA.Count == 0 || pathB.Count == 0)
+            return 0f;
+
+        var setA = new HashSet<Transform>();
+        for (int i = 0; i < pathA.Count; i++)
+        {
+            if (pathA[i].target != null)
+                setA.Add(pathA[i].target);
+        }
+
+        var setB = new HashSet<Transform>();
+        for (int i = 0; i < pathB.Count; i++)
+        {
+            if (pathB[i].target != null)
+                setB.Add(pathB[i].target);
+        }
+
+        int minLen = Mathf.Min(setA.Count, setB.Count);
+        if (minLen <= 0) return 0f;
+
+        int sharedCount = 0;
+        foreach (Transform t in setA)
+        {
+            if (setB.Contains(t))
+                sharedCount++;
+        }
+
+        return (sharedCount / (float)minLen) * 100f;
+    }
+
+    /// <summary>
+    /// Computes total Euclidean 2D distance from <paramref name="fromPos"/> through remaining
+    /// <paramref name="steps"/> starting at <paramref name="startIndex"/> and ending at <paramref name="endPos"/>.
+    /// </summary>
+    public static float ComputeRemainingPathCost(
+        Vector3 fromPos,
+        IReadOnlyList<EntryWaypointStep> steps,
+        int startIndex,
+        Vector3 endPos)
+    {
+        float total = 0f;
+        Vector3 cursor = fromPos;
+        if (steps != null)
+        {
+            int start = Mathf.Max(0, startIndex);
+            for (int i = start; i < steps.Count; i++)
+            {
+                Transform t = steps[i].target;
+                if (t == null) continue;
+                total += Vector2.Distance(cursor, t.position);
+                cursor = t.position;
+            }
+        }
+        total += Vector2.Distance(cursor, endPos);
+        return total;
+    }
+
+    /// <summary>
+    /// Finds up to <paramref name="maxPaths"/> loopless candidate paths from <paramref name="enemyPos"/>
+    /// (optionally on <paramref name="enemyCurrentPlatform"/>) to an entry on this platform (or specifically
+    /// <paramref name="requiredTargetEntryIndex"/> when &gt;= 0) and onward to <paramref name="playerGoalPos"/>,
+    /// sorted in ascending order of total distance cost.
+    /// </summary>
+    public void FindKShortestPathsToPlatform(
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        Vector3 playerGoalPos,
+        int maxPaths,
+        List<CandidatePlatformPath> outPaths,
+        PlatformEntries avoidIntermediatePlatform = null,
+        int requiredTargetEntryIndex = -1)
+    {
+        if (outPaths == null) return;
+        outPaths.Clear();
+
+        if (maxPaths <= 0 || entries == null || entries.Count == 0)
+            return;
+        if (requiredTargetEntryIndex >= 0 &&
+            (requiredTargetEntryIndex >= entries.Count || entries[requiredTargetEntryIndex] == null))
+            return;
+
+        EnsureRegistryPopulated(false);
+
+        if (enemyCurrentPlatform != null &&
+            enemyCurrentPlatform != this &&
+            enemyCurrentPlatform.entries != null &&
+            enemyCurrentPlatform.entries.Count > 0)
+        {
+            FindKShortestGraphPaths(
+                enemyPos,
+                enemyCurrentPlatform,
+                playerGoalPos,
+                maxPaths,
+                outPaths,
+                avoidIntermediatePlatform,
+                requiredTargetEntryIndex);
+        }
+
+        if (outPaths.Count == 0)
+        {
+            FindKShortestRecursiveFallbackPaths(
+                enemyPos,
+                enemyCurrentPlatform,
+                playerGoalPos,
+                maxPaths,
+                outPaths,
+                avoidIntermediatePlatform,
+                requiredTargetEntryIndex);
+        }
+    }
+
+    void FindKShortestGraphPaths(
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        Vector3 playerGoalPos,
+        int maxPaths,
+        List<CandidatePlatformPath> outPaths,
+        PlatformEntries avoidIntermediatePlatform,
+        int requiredTargetEntryIndex)
+    {
+        var startNode = ((PlatformEntries)null, -1);
+        var goalNode = ((PlatformEntries)null, -2);
+
+        var acceptedChains = new List<(List<GraphChainStep> chain, float cost)>();
+        var candidatePool = new List<(List<GraphChainStep> chain, float cost)>();
+        var bannedNodes = new HashSet<(PlatformEntries, int)>();
+        var bannedEdges = new HashSet<((PlatformEntries, int), (PlatformEntries, int))>();
+        var edgeBuffer = new List<PlatformGraphEdge>();
+
+        if (!TryFindShortestGraphChain(
+                startNode,
+                startNode,
+                goalNode,
+                enemyPos,
+                enemyCurrentPlatform,
+                playerGoalPos,
+                avoidIntermediatePlatform,
+                requiredTargetEntryIndex,
+                null,
+                null,
+                edgeBuffer,
+                out List<GraphChainStep> shortestChain,
+                out float shortestCost))
+        {
+            return;
+        }
+
+        acceptedChains.Add((shortestChain, shortestCost));
+
+        for (int k = 1; k < maxPaths; k++)
+        {
+            List<GraphChainStep> prevChain = acceptedChains[k - 1].chain;
+
+            for (int spurIdx = 0; spurIdx < prevChain.Count - 1; spurIdx++)
+            {
+                var spurNode = (prevChain[spurIdx].pe, prevChain[spurIdx].idx);
+
+                bannedNodes.Clear();
+                for (int i = 0; i < spurIdx; i++)
+                {
+                    bannedNodes.Add((prevChain[i].pe, prevChain[i].idx));
+                }
+
+                bannedEdges.Clear();
+                for (int a = 0; a < acceptedChains.Count; a++)
+                {
+                    List<GraphChainStep> otherChain = acceptedChains[a].chain;
+                    if (otherChain.Count > spurIdx + 1 && ChainsSharePrefix(prevChain, otherChain, spurIdx))
+                    {
+                        var nextKey = (otherChain[spurIdx + 1].pe, otherChain[spurIdx + 1].idx);
+                        bannedEdges.Add((spurNode, nextKey));
+                    }
+                }
+
+                if (TryFindShortestGraphChain(
+                        spurNode,
+                        startNode,
+                        goalNode,
+                        enemyPos,
+                        enemyCurrentPlatform,
+                        playerGoalPos,
+                        avoidIntermediatePlatform,
+                        requiredTargetEntryIndex,
+                        bannedNodes,
+                        bannedEdges,
+                        edgeBuffer,
+                        out List<GraphChainStep> spurChain,
+                        out float spurCost))
+                {
+                    var totalChain = new List<GraphChainStep>(spurIdx + spurChain.Count);
+                    float rootCost = 0f;
+                    for (int i = 0; i <= spurIdx; i++)
+                    {
+                        totalChain.Add(prevChain[i]);
+                        rootCost += prevChain[i].stepCost;
+                    }
+                    for (int i = 1; i < spurChain.Count; i++)
+                    {
+                        totalChain.Add(spurChain[i]);
+                    }
+
+                    float totalCost = rootCost + spurCost;
+                    if (!ContainsMatchingChain(acceptedChains, totalChain) &&
+                        !ContainsMatchingChain(candidatePool, totalChain))
+                    {
+                        candidatePool.Add((totalChain, totalCost));
+                    }
+                }
+            }
+
+            if (candidatePool.Count == 0) break;
+
+            int bestIdx = 0;
+            for (int i = 1; i < candidatePool.Count; i++)
+            {
+                if (candidatePool[i].cost < candidatePool[bestIdx].cost)
+                {
+                    bestIdx = i;
+                }
+            }
+
+            acceptedChains.Add(candidatePool[bestIdx]);
+            candidatePool.RemoveAt(bestIdx);
+        }
+
+        for (int a = 0; a < acceptedChains.Count; a++)
+        {
+            List<GraphChainStep> chain = acceptedChains[a].chain;
+            var steps = new List<EntryWaypointStep>();
+            int finalEntryIdx = -1;
+
+            for (int i = 0; i < chain.Count; i++)
+            {
+                GraphChainStep node = chain[i];
+                if (node.pe == null) continue;
+
+                if (node.incomingEdge.HasValue)
+                {
+                    List<Transform> intermediates = node.incomingEdge.Value.intermediateWaypoints;
+                    if (intermediates != null)
+                    {
+                        for (int w = 0; w < intermediates.Count; w++)
+                        {
+                            Transform wp = intermediates[w];
+                            if (wp != null && !IsDuplicateConsecutiveTarget(steps, wp))
+                            {
+                                steps.Add(new EntryWaypointStep
+                                {
+                                    target = wp,
+                                    ownerPlatform = node.incomingEdge.Value.intermediateOwner,
+                                    isPlatformMainEntry = false
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if (node.pe.entries != null && node.idx >= 0 && node.idx < node.pe.entries.Count)
+                {
+                    Transform entryTf = node.pe.entries[node.idx];
+                    if (entryTf != null && !IsDuplicateConsecutiveTarget(steps, entryTf))
+                    {
+                        steps.Add(new EntryWaypointStep
+                        {
+                            target = entryTf,
+                            ownerPlatform = node.pe,
+                            isPlatformMainEntry = true
+                        });
+                    }
+                }
+
+                if (node.pe == this)
+                {
+                    finalEntryIdx = node.idx;
+                }
+            }
+
+            if (steps.Count > 0 &&
+                finalEntryIdx >= 0 &&
+                !ContainsTargetPlatformEntryBeforeEnd(this, steps) &&
+                !ContainsMatchingSteps(outPaths, steps))
+            {
+                outPaths.Add(new CandidatePlatformPath
+                {
+                    targetPlatform = this,
+                    targetEntryIndex = finalEntryIdx,
+                    steps = steps,
+                    totalCost = acceptedChains[a].cost
+                });
+            }
+        }
+    }
+
+    bool TryFindShortestGraphChain(
+        (PlatformEntries pe, int idx) sourceNode,
+        (PlatformEntries pe, int idx) virtualStart,
+        (PlatformEntries pe, int idx) virtualGoal,
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        Vector3 playerGoalPos,
+        PlatformEntries avoidIntermediatePlatform,
+        int requiredTargetEntryIndex,
+        HashSet<(PlatformEntries, int)> bannedNodes,
+        HashSet<((PlatformEntries, int), (PlatformEntries, int))> bannedEdges,
+        List<PlatformGraphEdge> edgeBuffer,
+        out List<GraphChainStep> outChain,
+        out float outCost)
+    {
+        outChain = null;
+        outCost = float.MaxValue;
+
+        var dist = new Dictionary<(PlatformEntries, int), float>();
+        var prev = new Dictionary<(PlatformEntries, int), (PlatformEntries, int)>();
+        var prevEdge = new Dictionary<(PlatformEntries, int), PlatformGraphEdge?>();
+        var prevStepCost = new Dictionary<(PlatformEntries, int), float>();
+        var open = new List<(PlatformEntries, int)>();
+        var closed = new HashSet<(PlatformEntries, int)>();
+
+        dist[sourceNode] = 0f;
+        open.Add(sourceNode);
+
+        bool found = false;
+        while (open.Count > 0)
+        {
+            int bestOpenIdx = 0;
+            float bestDist = dist[open[0]];
+            for (int i = 1; i < open.Count; i++)
+            {
+                float d = dist[open[i]];
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestOpenIdx = i;
+                }
+            }
+
+            var current = open[bestOpenIdx];
+            open.RemoveAt(bestOpenIdx);
+
+            if (!closed.Add(current)) continue;
+            if (current.Equals(virtualGoal))
+            {
+                found = true;
+                outCost = bestDist;
+                break;
+            }
+
+            if (current.Equals(virtualStart))
+            {
+                for (int i = 0; i < enemyCurrentPlatform.entries.Count; i++)
+                {
+                    Transform e = enemyCurrentPlatform.entries[i];
+                    if (e == null) continue;
+                    var neighbor = (enemyCurrentPlatform, i);
+                    float edgeCost = Vector2.Distance(enemyPos, e.position);
+                    RelaxGraphNeighbor(current, neighbor, edgeCost, null, bestDist, bannedNodes, bannedEdges, closed, dist, prev, prevEdge, prevStepCost, open);
+                }
+                continue;
+            }
+
+            PlatformEntries currPe = current.Item1;
+            int currIdx = current.Item2;
+            if (currPe == null || currPe.entries == null || currIdx < 0 || currIdx >= currPe.entries.Count || currPe.entries[currIdx] == null)
+                continue;
+
+            Vector3 currPos = currPe.entries[currIdx].position;
+
+            // Once on the destination platform, transition directly to virtualGoal so paths don't wander across destination entries
+            if (currPe == this)
+            {
+                if (requiredTargetEntryIndex < 0 || currIdx == requiredTargetEntryIndex)
+                {
+                    float goalEdgeCost = Vector2.Distance(currPos, playerGoalPos);
+                    RelaxGraphNeighbor(current, virtualGoal, goalEdgeCost, null, bestDist, bannedNodes, bannedEdges, closed, dist, prev, prevEdge, prevStepCost, open);
+                }
+                continue;
+            }
+
+            // Intra-platform walking transitions
+            for (int k = 0; k < currPe.entries.Count; k++)
+            {
+                if (k == currIdx || currPe.entries[k] == null) continue;
+                var neighbor = (currPe, k);
+                float edgeCost = Vector2.Distance(currPos, currPe.entries[k].position);
+                RelaxGraphNeighbor(current, neighbor, edgeCost, null, bestDist, bannedNodes, bannedEdges, closed, dist, prev, prevEdge, prevStepCost, open);
+            }
+
+            // Cross-platform transitions (forward + bidirectional reverse)
+            currPe.CollectOutgoingEdges(currIdx, edgeBuffer);
+            for (int e = 0; e < edgeBuffer.Count; e++)
+            {
+                PlatformGraphEdge edge = edgeBuffer[e];
+                if (edge.targetPlatform == null || edge.targetPlatform.entries == null) continue;
+                if (edge.targetEntryIndex < 0 || edge.targetEntryIndex >= edge.targetPlatform.entries.Count) continue;
+                if (edge.targetPlatform.entries[edge.targetEntryIndex] == null) continue;
+
+                if (edge.targetPlatform == this &&
+                    requiredTargetEntryIndex >= 0 &&
+                    edge.targetEntryIndex != requiredTargetEntryIndex)
+                {
+                    continue;
+                }
+
+                if (avoidIntermediatePlatform != null &&
+                    edge.targetPlatform == avoidIntermediatePlatform &&
+                    edge.targetPlatform != this)
+                {
+                    continue;
+                }
+
+                var neighbor = (edge.targetPlatform, edge.targetEntryIndex);
+                RelaxGraphNeighbor(current, neighbor, edge.cost, edge, bestDist, bannedNodes, bannedEdges, closed, dist, prev, prevEdge, prevStepCost, open);
+            }
+        }
+
+        if (!found) return false;
+
+        outChain = new List<GraphChainStep>();
+        var cursor = virtualGoal;
+        while (true)
+        {
+            prevEdge.TryGetValue(cursor, out PlatformGraphEdge? incEdge);
+            prevStepCost.TryGetValue(cursor, out float sCost);
+            outChain.Add(new GraphChainStep
+            {
+                pe = cursor.Item1,
+                idx = cursor.Item2,
+                incomingEdge = incEdge,
+                stepCost = sCost
+            });
+
+            if (cursor.Equals(sourceNode)) break;
+            if (!prev.TryGetValue(cursor, out cursor)) return false;
+        }
+        outChain.Reverse();
+        return true;
+    }
+
+    static void RelaxGraphNeighbor(
+        (PlatformEntries, int) current,
+        (PlatformEntries, int) neighbor,
+        float edgeCost,
+        PlatformGraphEdge? edgeData,
+        float currentDist,
+        HashSet<(PlatformEntries, int)> bannedNodes,
+        HashSet<((PlatformEntries, int), (PlatformEntries, int))> bannedEdges,
+        HashSet<(PlatformEntries, int)> closed,
+        Dictionary<(PlatformEntries, int), float> dist,
+        Dictionary<(PlatformEntries, int), (PlatformEntries, int)> prev,
+        Dictionary<(PlatformEntries, int), PlatformGraphEdge?> prevEdge,
+        Dictionary<(PlatformEntries, int), float> prevStepCost,
+        List<(PlatformEntries, int)> open)
+    {
+        if (closed.Contains(neighbor)) return;
+        if (bannedNodes != null && bannedNodes.Contains(neighbor)) return;
+        if (bannedEdges != null && bannedEdges.Contains((current, neighbor))) return;
+
+        float alt = currentDist + edgeCost;
+        if (!dist.TryGetValue(neighbor, out float existing) || alt < existing)
+        {
+            dist[neighbor] = alt;
+            prev[neighbor] = current;
+            prevEdge[neighbor] = edgeData;
+            prevStepCost[neighbor] = edgeCost;
+            if (!open.Contains(neighbor)) open.Add(neighbor);
+        }
+    }
+
+    static bool ChainsSharePrefix(List<GraphChainStep> a, List<GraphChainStep> b, int lastIdx)
+    {
+        if (a.Count <= lastIdx || b.Count <= lastIdx) return false;
+        for (int i = 0; i <= lastIdx; i++)
+        {
+            if (a[i].pe != b[i].pe || a[i].idx != b[i].idx)
+                return false;
+        }
+        return true;
+    }
+
+    static bool ContainsMatchingChain(List<(List<GraphChainStep> chain, float cost)> list, List<GraphChainStep> candidate)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            List<GraphChainStep> existing = list[i].chain;
+            if (existing.Count != candidate.Count) continue;
+            bool match = true;
+            for (int j = 0; j < existing.Count; j++)
+            {
+                if (existing[j].pe != candidate[j].pe || existing[j].idx != candidate[j].idx)
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    static bool ContainsMatchingSteps(List<CandidatePlatformPath> paths, List<EntryWaypointStep> candidateSteps)
+    {
+        for (int i = 0; i < paths.Count; i++)
+        {
+            List<EntryWaypointStep> existing = paths[i].steps;
+            if (existing == null || existing.Count != candidateSteps.Count) continue;
+            bool match = true;
+            for (int j = 0; j < existing.Count; j++)
+            {
+                if (existing[j].target != candidateSteps[j].target)
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    void FindKShortestRecursiveFallbackPaths(
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        Vector3 playerGoalPos,
+        int maxPaths,
+        List<CandidatePlatformPath> outPaths,
+        PlatformEntries avoidIntermediatePlatform,
+        int requiredTargetEntryIndex)
+    {
+        var allCandidates = new List<CandidatePlatformPath>();
+        int perEntryLimit = Mathf.Max(4, maxPaths * 2);
+
+        int startEntry = requiredTargetEntryIndex >= 0 ? requiredTargetEntryIndex : 0;
+        int endEntry = requiredTargetEntryIndex >= 0 ? requiredTargetEntryIndex + 1 : entries.Count;
+
+        for (int entryIdx = startEntry; entryIdx < endEntry; entryIdx++)
+        {
+            if (entryIdx < 0 || entryIdx >= entries.Count || entries[entryIdx] == null) continue;
+
+            var visited = new HashSet<(PlatformEntries, int)>();
+            var enumeratedBranches = new List<List<EntryWaypointStep>>();
+            EnumerateRecursiveEntryPaths(
+                entryIdx,
+                enemyCurrentPlatform,
+                visited,
+                enumeratedBranches,
+                perEntryLimit,
+                avoidIntermediatePlatform,
+                this);
+
+            for (int b = 0; b < enumeratedBranches.Count; b++)
+            {
+                List<EntryWaypointStep> branchSteps = enumeratedBranches[b];
+                if (branchSteps == null || branchSteps.Count == 0) continue;
+                if (ContainsTargetPlatformEntryBeforeEnd(this, branchSteps)) continue;
+
+                float totalCost = ComputeRemainingPathCost(enemyPos, branchSteps, 0, playerGoalPos);
+                if (!ContainsMatchingSteps(allCandidates, branchSteps))
+                {
+                    allCandidates.Add(new CandidatePlatformPath
+                    {
+                        targetPlatform = this,
+                        targetEntryIndex = entryIdx,
+                        steps = branchSteps,
+                        totalCost = totalCost
+                    });
+                }
+            }
+        }
+
+        allCandidates.Sort((a, b) => a.totalCost.CompareTo(b.totalCost));
+        int count = Mathf.Min(maxPaths, allCandidates.Count);
+        for (int i = 0; i < count; i++)
+        {
+            outPaths.Add(allCandidates[i]);
+        }
+    }
+
+    void EnumerateRecursiveEntryPaths(
+        int entryIndex,
+        PlatformEntries enemyCurrentPlatform,
+        HashSet<(PlatformEntries, int)> visited,
+        List<List<EntryWaypointStep>> outStepLists,
+        int maxBranchResults,
+        PlatformEntries avoidIntermediatePlatform,
+        PlatformEntries rootTargetPlatform)
+    {
+        if (entries == null || entryIndex < 0 || entryIndex >= entries.Count) return;
+        Transform mainEntry = entries[entryIndex];
+        if (mainEntry == null) return;
+        if (!visited.Add((this, entryIndex))) return;
+
+        var activePrefixes = new List<(List<EntryWaypointStep> steps, HashSet<(PlatformEntries, int)> vis)>
+        {
+            (new List<EntryWaypointStep>(), new HashSet<(PlatformEntries, int)>(visited))
+        };
+
+        if (this != enemyCurrentPlatform && entryConfigs != null && entryIndex < entryConfigs.Count)
+        {
+            var subEntries = entryConfigs[entryIndex]?.subEntries;
+            if (subEntries != null && subEntries.Count > 0)
+            {
+                List<int> distinctPriorities = CollectDistinctPriorities(subEntries);
+                var groupLinks = new List<SubEntryLink>();
+
+                for (int pIdx = 0; pIdx < distinctPriorities.Count; pIdx++)
+                {
+                    int prio = distinctPriorities[pIdx];
+                    groupLinks.Clear();
+                    bool hadAnyValidLinkInGroup = false;
+
+                    for (int i = 0; i < subEntries.Count; i++)
+                    {
+                        SubEntryLink link = subEntries[i];
+                        if (link == null || link.priority != prio) continue;
+                        if (!IsSubEntryValid(link, mainEntry.position)) continue;
+                        hadAnyValidLinkInGroup = true;
+
+                        if (TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out _))
+                        {
+                            if ((avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform) ||
+                                (rootTargetPlatform != null && linkedPe == rootTargetPlatform))
+                            {
+                                continue;
+                            }
+                        }
+                        else if (rootTargetPlatform != null && link.waypoint != null && rootTargetPlatform.TryGetEntryIndex(link.waypoint, out _))
+                        {
+                            continue;
+                        }
+
+                        groupLinks.Add(link);
+                    }
+
+                    // If a required priority group only had links routing through the targeted platform, this branch is invalid
+                    if (hadAnyValidLinkInGroup && groupLinks.Count == 0)
+                        return;
+                    if (groupLinks.Count == 0) continue;
+
+                    var nextPrefixes = new List<(List<EntryWaypointStep> steps, HashSet<(PlatformEntries, int)> vis)>();
+                    for (int p = 0; p < activePrefixes.Count; p++)
+                    {
+                        var prefix = activePrefixes[p];
+                        for (int g = 0; g < groupLinks.Count; g++)
+                        {
+                            SubEntryLink link = groupLinks[g];
+                            var branchBranches = new List<List<EntryWaypointStep>>();
+                            var linkVisited = new HashSet<(PlatformEntries, int)>(prefix.vis);
+
+                            if (TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out int linkedIdx))
+                            {
+                                if ((avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform) ||
+                                    (rootTargetPlatform != null && linkedPe == rootTargetPlatform))
+                                    continue;
+
+                                if (link.expandLinkedSubEntries && linkedPe != enemyCurrentPlatform)
+                                {
+                                    linkedPe.EnumerateRecursiveEntryPaths(
+                                        linkedIdx,
+                                        enemyCurrentPlatform,
+                                        linkVisited,
+                                        branchBranches,
+                                        maxBranchResults,
+                                        avoidIntermediatePlatform,
+                                        rootTargetPlatform);
+                                }
+                                else if (linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
+                                {
+                                    Transform linkedTarget = linkedPe.entries[linkedIdx];
+                                    if (linkedTarget != null)
+                                    {
+                                        branchBranches.Add(new List<EntryWaypointStep>
+                                        {
+                                            new EntryWaypointStep
+                                            {
+                                                target = linkedTarget,
+                                                ownerPlatform = linkedPe,
+                                                isPlatformMainEntry = true
+                                            }
+                                        });
+                                    }
+                                }
+                            }
+                            else if (link.waypoint != null)
+                            {
+                                if (rootTargetPlatform != null && rootTargetPlatform.TryGetEntryIndex(link.waypoint, out _))
+                                    continue;
+
+                                branchBranches.Add(new List<EntryWaypointStep>
+                                {
+                                    new EntryWaypointStep
+                                    {
+                                        target = link.waypoint,
+                                        ownerPlatform = this,
+                                        isPlatformMainEntry = false
+                                    }
+                                });
+                            }
+
+                            for (int b = 0; b < branchBranches.Count; b++)
+                            {
+                                var combined = new List<EntryWaypointStep>(prefix.steps.Count + branchBranches[b].Count);
+                                combined.AddRange(prefix.steps);
+                                for (int s = 0; s < branchBranches[b].Count; s++)
+                                {
+                                    if (branchBranches[b][s].target != null && !IsDuplicateConsecutiveTarget(combined, branchBranches[b][s].target))
+                                    {
+                                        combined.Add(branchBranches[b][s]);
+                                    }
+                                }
+                                nextPrefixes.Add((combined, linkVisited));
+                                if (nextPrefixes.Count >= maxBranchResults) break;
+                            }
+
+                            if (nextPrefixes.Count >= maxBranchResults) break;
+                        }
+
+                        if (nextPrefixes.Count >= maxBranchResults) break;
+                    }
+
+                    if (nextPrefixes.Count == 0)
+                        return;
+
+                    activePrefixes = nextPrefixes;
+                }
+            }
+        }
+
+        for (int p = 0; p < activePrefixes.Count; p++)
+        {
+            List<EntryWaypointStep> list = activePrefixes[p].steps;
+            if (!IsDuplicateConsecutiveTarget(list, mainEntry))
+            {
+                list.Add(new EntryWaypointStep
+                {
+                    target = mainEntry,
+                    ownerPlatform = this,
+                    isPlatformMainEntry = true
+                });
+            }
+            outStepLists.Add(list);
+            if (outStepLists.Count >= maxBranchResults) break;
+        }
     }
 
     /// <summary>
@@ -1020,7 +1828,11 @@ public class PlatformEntries : MonoBehaviour
         }
 
         var visited = new HashSet<(PlatformEntries, int)>();
-        ResolveEntryPathRecursive(entryIndex, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
+        ResolveEntryPathRecursive(entryIndex, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform, this);
+        if (ContainsTargetPlatformEntryBeforeEnd(this, outSteps))
+        {
+            outSteps.Clear();
+        }
     }
 
     void ResolveEntryPathRecursive(
@@ -1029,7 +1841,8 @@ public class PlatformEntries : MonoBehaviour
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
         List<EntryWaypointStep> outSteps,
-        PlatformEntries avoidIntermediatePlatform = null)
+        PlatformEntries avoidIntermediatePlatform = null,
+        PlatformEntries rootTargetPlatform = null)
     {
         if (entries == null || entryIndex < 0 || entryIndex >= entries.Count) return;
         Transform mainEntry = entries[entryIndex];
@@ -1055,9 +1868,15 @@ public class PlatformEntries : MonoBehaviour
                     {
                         SubEntryLink link = subEntries[i];
                         if (link == null || link.priority != prio) continue;
-                        if (avoidIntermediatePlatform != null &&
-                            TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out _) &&
-                            linkedPe == avoidIntermediatePlatform)
+                        if (TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out _))
+                        {
+                            if ((avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform) ||
+                                (rootTargetPlatform != null && linkedPe == rootTargetPlatform))
+                            {
+                                continue;
+                            }
+                        }
+                        else if (rootTargetPlatform != null && link.waypoint != null && rootTargetPlatform.TryGetEntryIndex(link.waypoint, out _))
                         {
                             continue;
                         }
@@ -1069,7 +1888,7 @@ public class PlatformEntries : MonoBehaviour
 
                     if (groupLinks.Count == 1)
                     {
-                        ResolveSingleSubEntryLink(groupLinks[0], mainEntry.position, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
+                        ResolveSingleSubEntryLink(groupLinks[0], mainEntry.position, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform, rootTargetPlatform);
                     }
                     else
                     {
@@ -1077,7 +1896,7 @@ public class PlatformEntries : MonoBehaviour
                             ? outSteps[outSteps.Count - 1].target.position
                             : enemyPos;
 
-                        ResolveBestAlternativeInGroup(groupLinks, mainEntry.position, fromPos, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
+                        ResolveBestAlternativeInGroup(groupLinks, mainEntry.position, fromPos, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform, rootTargetPlatform);
                     }
                 }
             }
@@ -1128,18 +1947,20 @@ public class PlatformEntries : MonoBehaviour
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
         List<EntryWaypointStep> outSteps,
-        PlatformEntries avoidIntermediatePlatform = null)
+        PlatformEntries avoidIntermediatePlatform = null,
+        PlatformEntries rootTargetPlatform = null)
     {
         if (link == null) return;
 
         if (TryResolveLinkedPlatformEntry(link, mainEntryPos, out PlatformEntries linkedPe, out int linkedIdx))
         {
-            if (avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform)
+            if ((avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform) ||
+                (rootTargetPlatform != null && linkedPe == rootTargetPlatform))
                 return;
 
             if (link.expandLinkedSubEntries && linkedPe != enemyCurrentPlatform)
             {
-                linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
+                linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform, rootTargetPlatform);
             }
             else if (linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
             {
@@ -1157,6 +1978,9 @@ public class PlatformEntries : MonoBehaviour
         }
         else if (link.waypoint != null && !IsDuplicateConsecutiveTarget(outSteps, link.waypoint))
         {
+            if (rootTargetPlatform != null && rootTargetPlatform.TryGetEntryIndex(link.waypoint, out _))
+                return;
+
             outSteps.Add(new EntryWaypointStep
             {
                 target = link.waypoint,
@@ -1174,7 +1998,8 @@ public class PlatformEntries : MonoBehaviour
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
         List<EntryWaypointStep> outSteps,
-        PlatformEntries avoidIntermediatePlatform = null)
+        PlatformEntries avoidIntermediatePlatform = null,
+        PlatformEntries rootTargetPlatform = null)
     {
         List<EntryWaypointStep> bestSteps = null;
         HashSet<(PlatformEntries, int)> bestVisited = null;
@@ -1187,7 +2012,7 @@ public class PlatformEntries : MonoBehaviour
             var candidateVisited = new HashSet<(PlatformEntries, int)>(visited);
             var candidateSteps = new List<EntryWaypointStep>();
 
-            ResolveSingleSubEntryLink(candidate, mainEntryPos, enemyPos, enemyCurrentPlatform, candidateVisited, candidateSteps, avoidIntermediatePlatform);
+            ResolveSingleSubEntryLink(candidate, mainEntryPos, enemyPos, enemyCurrentPlatform, candidateVisited, candidateSteps, avoidIntermediatePlatform, rootTargetPlatform);
             if (candidateSteps.Count == 0) continue;
 
             int tier = 2;

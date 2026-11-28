@@ -7,12 +7,13 @@ using Pathfinding;
 /// 1. Divides the player into 4 directional targets (Left, Right, Top, Down) via <see cref="PlayerTargetPoints"/>.
 /// 2. Manages a Priority Target Queue for each enemy:
 ///    - Priority 0: Platform entry (<see cref="PlatformEntries"/>) — ALWAYS targeted first if the enemy is on a different
-///      platform than the player (or if on the same platform and an unvisited entry is closer than the player).
-///      When a platform has multiple entries, enemies targeting that platform are randomly yet evenly distributed across its entries.
-///    - Priority 1: Player directional target (<see cref="PlayerTargetPoints"/>) — randomly yet evenly distributed across
-///      all living enemies according to each enemy's <see cref="EnemyTargetAxis"/>.
-/// 3. Immediately redistributes targets randomly and evenly whenever an enemy is killed or completes a platform entry.
-/// 4. Prevents enemies from following the same A* path (if path overlap exceeds the similarity slider threshold, e.g. > 90%).
+///      platform than the player. Enemies prioritize the shortest total path to the player, while ensuring no more than
+///      one enemy takes paths whose similarity is &gt;= <see cref="samePathThresholdPercent"/> (closest enemies claim first;
+///      subsequent enemies take the next-shortest distinct route).
+///    - Priority 1: Player directional target (<see cref="PlayerTargetPoints"/>) — assigned closest-first to the nearest
+///      least-occupied directional slot according to each enemy's <see cref="EnemyTargetAxis"/>.
+/// 3. Immediately redistributes targets whenever an enemy is killed or completes a platform entry.
+/// 4. Enforces the X% path-similarity threshold across both platform routes and A* navigation paths.
 /// </summary>
 public class EnemyFlankCoordinator : MonoBehaviour
 {
@@ -59,9 +60,17 @@ public class EnemyFlankCoordinator : MonoBehaviour
     public float rebalanceInterval = 0.25f;
 
     [Header("Path Diversity")]
-    [Tooltip("If two enemies' paths overlap by more than this percentage, it is considered the same path and one will reroute.")]
+    [Tooltip("If two enemies' paths overlap by at least this percentage, it is considered the same path and only one enemy may take it.")]
     [Range(0f, 100f)]
     public float samePathThresholdPercent = 90f;
+    [Tooltip("Maximum number of shortest candidate paths evaluated per enemy when searching for a distinct route.")]
+    [Range(2, 20)]
+    public int maxCandidatePathsPerEnemy = 8;
+    [Tooltip("Minimum path length improvement (world units) required before an enemy switches away from its current valid, non-conflicting path.")]
+    [Min(0f)]
+    public float pathSwitchHysteresis = 1.5f;
+    [Tooltip("When enabled, platforms with horizontal width >= Long Platform Size Threshold are treated as long platforms. Uncheck to disable the long platform size threshold.")]
+    public bool useLongPlatformSizeThreshold = true;
     [Tooltip("Platforms with horizontal width >= this value are treated as long platforms. When the player is on a long platform, detouring enemies only visit other platforms that have a path leading to the long platform.")]
     [Range(1f, 50f)]
     public float longPlatformSizeThreshold = 12f;
@@ -82,6 +91,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly Dictionary<EnemyAI, Transform> assignedPlatformEntries = new Dictionary<EnemyAI, Transform>();
     readonly Dictionary<EnemyAI, PlatformEntries> assignedDetourPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
     readonly Dictionary<EnemyAI, HashSet<PlatformEntries>> visitedDetourPlatforms = new Dictionary<EnemyAI, HashSet<PlatformEntries>>();
+    readonly Dictionary<EnemyAI, List<PlatformEntries.EntryWaypointStep>> claimedPlatformPaths = new Dictionary<EnemyAI, List<PlatformEntries.EntryWaypointStep>>();
     readonly Dictionary<EnemyAI, List<GraphNode>> activeEnemyPaths = new Dictionary<EnemyAI, List<GraphNode>>();
 
     readonly List<EnemyAI> leftList = new List<EnemyAI>();
@@ -154,6 +164,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (ai == null) return;
         activeEnemyPaths.Remove(ai);
+        claimedPlatformPaths.Remove(ai);
         assignedTargetSlots.Remove(ai);
         assignedEnemyPlatforms.Remove(ai);
         assignedPlatformEntryIndices.Remove(ai);
@@ -170,7 +181,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
     /// <summary>
     /// Called immediately when an enemy dies so remaining living enemies have their
-    /// directional player targets and platform entry targets randomly and evenly reassigned right away.
+    /// directional player targets and shortest distinct platform paths reassigned right away.
     /// </summary>
     public void OnEnemyKilled(Enemy killedEnemy)
     {
@@ -180,6 +191,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
             if (ai != null)
             {
                 activeEnemyPaths.Remove(ai);
+                claimedPlatformPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
                 assignedEnemyPlatforms.Remove(ai);
                 assignedPlatformEntryIndices.Remove(ai);
@@ -222,18 +234,20 @@ public class EnemyFlankCoordinator : MonoBehaviour
             dirty = true;
         }
 
+        rebalanceTimer -= Time.fixedDeltaTime;
+        bool periodicTick = dirty || rebalanceTimer <= 0f;
+
         if (targetsNeedRedistribution)
         {
             RedistributeTargets();
         }
         else
         {
-            // Continuously evaluate whether enemies changed platforms or need a platform entry queued
-            RefreshPlatformEntryAssignments(false);
+            // Continuously evaluate platform changes, conflicts, and (on periodic ticks) shorter routes
+            RefreshPlatformEntryAssignmentsInternal(false, periodicTick);
         }
 
-        rebalanceTimer -= Time.fixedDeltaTime;
-        if (dirty || rebalanceTimer <= 0f)
+        if (periodicTick)
         {
             rebalanceTimer = rebalanceInterval;
             dirty = false;
@@ -321,7 +335,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
     }
 
     /// <summary>
-    /// Returns true if the player's current platform has horizontal width >= <see cref="longPlatformSizeThreshold"/>.
+    /// Returns true if <see cref="useLongPlatformSizeThreshold"/> is enabled and the player's current platform
+    /// has horizontal width >= <see cref="longPlatformSizeThreshold"/>.
     /// </summary>
     public bool IsPlayerOnLongPlatform(out PlatformEntries playerPlatform, out float platformWidth)
     {
@@ -342,7 +357,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
             platformWidth = 0f;
         }
 
-        return platformWidth >= longPlatformSizeThreshold;
+        return useLongPlatformSizeThreshold && platformWidth >= longPlatformSizeThreshold;
     }
 
     public Collider PlayerGroundCollider => cachedPlayerGroundCollider;
@@ -410,9 +425,9 @@ public class EnemyFlankCoordinator : MonoBehaviour
     }
 
     /// <summary>
-    /// Randomly and evenly distributes:
-    /// 1. The 4 player directional targets across all living enemies (Priority 1 target).
-    /// 2. The PlatformEntries target points across all enemies targeting a platform (Priority 0 target).
+    /// Assigns:
+    /// 1. Each living enemy's Player directional target (Priority 1) closest-first across least-occupied slots.
+    /// 2. Each enemy's PlatformEntries path (Priority 0) using shortest-first diverse claiming.
     /// </summary>
     public void RedistributeTargets()
     {
@@ -438,6 +453,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
             if (!ai.IsActiveForCoordination)
             {
                 activeEnemyPaths.Remove(ai);
+                claimedPlatformPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
                 assignedEnemyPlatforms.Remove(ai);
                 assignedPlatformEntryIndices.Remove(ai);
@@ -467,44 +483,58 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
         if (tempLiving.Count == 0) return;
 
-        // Track global slot counts across all enemies so distribution across Left, Right, Top, Down is even.
+        // Track global slot counts across all enemies so distribution across Left, Right, Top, Down remains balanced.
         int[] slotCounts = new int[4];
 
-        // 1. Randomly shuffle and evenly assign constrained axis groups first (Horizontal & Vertical)
-        ShuffleList(tempHorizontal);
-        AssignGroupEvenly(tempHorizontal, HorizontalSlots, slotCounts);
+        // 1. Assign constrained axis groups closest-first to their nearest least-occupied slots
+        AssignGroupClosestFirst(tempHorizontal, HorizontalSlots, slotCounts);
+        AssignGroupClosestFirst(tempVertical, VerticalSlots, slotCounts);
 
-        ShuffleList(tempVertical);
-        AssignGroupEvenly(tempVertical, VerticalSlots, slotCounts);
+        // 2. Assign unconstrained (All-axis) enemies closest-first across all 4 slots
+        AssignGroupClosestFirst(tempAllAxis, AllSlots, slotCounts);
 
-        // 2. Randomly shuffle and evenly assign unconstrained (All-axis) enemies across all 4 targets
-        ShuffleList(tempAllAxis);
-        AssignGroupEvenly(tempAllAxis, AllSlots, slotCounts);
-
-        // 3. Force a fresh random & even distribution of PlatformEntries for Priority 0 in the queue
+        // 3. Recompute shortest diverse PlatformEntries routes for Priority 0
         RefreshPlatformEntryAssignments(true);
     }
 
-    void AssignGroupEvenly(List<EnemyAI> group, PlayerTargetSlot[] allowedSlots, int[] slotCounts)
+    void AssignGroupClosestFirst(List<EnemyAI> group, PlayerTargetSlot[] allowedSlots, int[] slotCounts)
     {
         if (group.Count == 0 || allowedSlots == null || allowedSlots.Length == 0) return;
 
-        int randomSlotOffset = Random.Range(0, allowedSlots.Length);
+        group.Sort((a, b) =>
+        {
+            float minDistA = GetMinDistanceToAllowedSlots(a, allowedSlots);
+            float minDistB = GetMinDistanceToAllowedSlots(b, allowedSlots);
+            int cmp = minDistA.CompareTo(minDistB);
+            return cmp != 0 ? cmp : registered.IndexOf(a).CompareTo(registered.IndexOf(b));
+        });
 
         for (int i = 0; i < group.Count; i++)
         {
             EnemyAI ai = group[i];
 
-            PlayerTargetSlot bestSlot = allowedSlots[randomSlotOffset % allowedSlots.Length];
-            int minCount = slotCounts[(int)bestSlot];
-
-            for (int s = 1; s < allowedSlots.Length; s++)
+            int minCount = int.MaxValue;
+            for (int s = 0; s < allowedSlots.Length; s++)
             {
-                PlayerTargetSlot candidate = allowedSlots[(randomSlotOffset + s) % allowedSlots.Length];
-                int count = slotCounts[(int)candidate];
-                if (count < minCount)
+                int c = slotCounts[(int)allowedSlots[s]];
+                if (c < minCount) minCount = c;
+            }
+
+            PlayerTargetSlot bestSlot = allowedSlots[0];
+            float bestDistSq = float.MaxValue;
+            for (int s = 0; s < allowedSlots.Length; s++)
+            {
+                PlayerTargetSlot candidate = allowedSlots[s];
+                if (slotCounts[(int)candidate] != minCount) continue;
+
+                Transform tf = cachedTargetPoints.GetTargetTransform(candidate);
+                float distSq = tf != null
+                    ? (ai.transform.position - tf.position).sqrMagnitude
+                    : float.MaxValue;
+
+                if (distSq < bestDistSq)
                 {
-                    minCount = count;
+                    bestDistSq = distSq;
                     bestSlot = candidate;
                 }
             }
@@ -517,15 +547,53 @@ public class EnemyFlankCoordinator : MonoBehaviour
         }
     }
 
+    float GetMinDistanceToAllowedSlots(EnemyAI ai, PlayerTargetSlot[] allowedSlots)
+    {
+        if (ai == null || cachedTargetPoints == null || allowedSlots == null || allowedSlots.Length == 0)
+            return float.MaxValue;
+
+        float minDistSq = float.MaxValue;
+        for (int i = 0; i < allowedSlots.Length; i++)
+        {
+            Transform tf = cachedTargetPoints.GetTargetTransform(allowedSlots[i]);
+            if (tf == null) continue;
+            float dSq = (ai.transform.position - tf.position).sqrMagnitude;
+            if (dSq < minDistSq) minDistSq = dSq;
+        }
+        return minDistSq;
+    }
+
+    static bool IsSimilarityConflict(float similarityPercent, float thresholdPercent)
+    {
+        float clamped = Mathf.Clamp(thresholdPercent, 0f, 100f);
+        return clamped <= 0f ? similarityPercent > 0f : similarityPercent >= clamped;
+    }
+
     /// <summary>
     /// Evaluates which <see cref="PlatformEntries"/> (if any) each living enemy should queue as Priority 0,
-    /// and randomly yet evenly distributes each platform's entry points among the enemies targeting that platform.
+    /// prioritizing the shortest path to the player while ensuring no two enemies claim paths whose
+    /// similarity is &gt;= <see cref="samePathThresholdPercent"/>.
     /// </summary>
     public void RefreshPlatformEntryAssignments(bool forceReshuffleAll)
     {
+        RefreshPlatformEntryAssignmentsInternal(forceReshuffleAll, forceReshuffleAll);
+    }
+
+    struct EnemyCandidateGroupItem
+    {
+        public int enemyIdx;
+        public EnemyAI ai;
+        public Vector3 goalPos;
+        public int assignedValidEntryIdx;
+        public float assignedShortestCost;
+        public int registeredOrder;
+    }
+
+    void RefreshPlatformEntryAssignmentsInternal(bool forceReassignAll, bool periodicReevaluate)
+    {
         if (!EnsurePlayerReferences()) return;
 
-        PlatformEntries.EnsureRegistryPopulated();
+        PlatformEntries.EnsureRegistryPopulated(false);
         if (PlatformEntries.ActivePlatformEntries.Count == 0)
         {
             foreach (var ai in registered)
@@ -538,10 +606,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
             assignedEnemyPlatforms.Clear();
             assignedPlatformEntryIndices.Clear();
             assignedPlatformEntries.Clear();
+            claimedPlatformPaths.Clear();
             return;
         }
 
-        bool anyPlatformGroupChanged = forceReshuffleAll;
+        bool anyPlatformGroupChanged = forceReassignAll;
         platformGroups.Clear();
 
         for (int i = registered.Count - 1; i >= 0; i--)
@@ -550,7 +619,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
             if (ai == null || !ai.IsActiveForCoordination) continue;
 
             // Preserve active detour platform assignment until the enemy reaches/completes it
-            if (!forceReshuffleAll &&
+            if (!forceReassignAll &&
                 ai.IsFollowingDetourPlatform &&
                 assignedDetourPlatforms.TryGetValue(ai, out PlatformEntries activeDetour) &&
                 activeDetour != null &&
@@ -571,6 +640,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     assignedEnemyPlatforms.Remove(ai);
                     assignedPlatformEntryIndices.Remove(ai);
                     assignedPlatformEntries.Remove(ai);
+                    claimedPlatformPaths.Remove(ai);
                     ai.SetAssignedPlatformEntry(null, -1);
                 }
                 else
@@ -579,6 +649,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     if (desiredPlatform != prevPlatform)
                     {
                         assignedPlatformEntryIndices.Remove(ai);
+                        claimedPlatformPaths.Remove(ai);
                     }
                 }
             }
@@ -594,10 +665,22 @@ public class EnemyFlankCoordinator : MonoBehaviour
             }
         }
 
-        if (!anyPlatformGroupChanged) return;
+        bool anyClaimedConflict = !anyPlatformGroupChanged && !periodicReevaluate && HasAnyClaimedPathConflict();
+        if (!anyPlatformGroupChanged && !periodicReevaluate && !anyClaimedConflict)
+            return;
 
-        // For each PlatformEntries with targeting enemies, randomly & evenly distribute its entry indices
-        // (preserving existing valid assignments when not force-reshuffling so enemies don't flip-flop mid-path)
+        int maxCandidates = Mathf.Max(2, maxCandidatePathsPerEnemy);
+        var activeDetourRemainingPaths = new List<List<PlatformEntries.EntryWaypointStep>>();
+        foreach (var kvp in assignedDetourPlatforms)
+        {
+            EnemyAI detourEnemy = kvp.Key;
+            if (detourEnemy == null || !detourEnemy.IsActiveForCoordination || !detourEnemy.IsFollowingDetourPlatform)
+                continue;
+            var rem = ExtractRemainingSteps(detourEnemy);
+            if (rem != null && rem.Count > 0)
+                activeDetourRemainingPaths.Add(rem);
+        }
+
         foreach (var kvp in platformGroups)
         {
             PlatformEntries platform = kvp.Key;
@@ -605,64 +688,288 @@ public class EnemyFlankCoordinator : MonoBehaviour
             if (platform == null || platform.entries == null || platform.entries.Count == 0 || enemiesForPlatform.Count == 0)
                 continue;
 
-            int entryCount = platform.entries.Count;
-            int[] counts = new int[entryCount];
-            var needsAssignment = new List<EnemyAI>(enemiesForPlatform.Count);
-
-            if (!forceReshuffleAll)
+            var validEntries = new List<int>(platform.entries.Count);
+            for (int e = 0; e < platform.entries.Count; e++)
             {
-                for (int i = 0; i < enemiesForPlatform.Count; i++)
+                if (platform.entries[e] != null)
+                    validEntries.Add(e);
+            }
+            if (validEntries.Count == 0) continue;
+
+            int enemyCount = enemiesForPlatform.Count;
+            int validEntryCount = validEntries.Count;
+            var perEntryCandidates = new List<PlatformEntries.CandidatePlatformPath>[enemyCount, validEntryCount];
+            var bestEntryCost = new float[enemyCount, validEntryCount];
+            var enemyGoalPositions = new Vector3[enemyCount];
+            var enemyRegisteredOrders = new int[enemyCount];
+
+            // Phase 1a: Compute K-shortest candidate paths from each enemy to each main entry on the platform
+            for (int i = 0; i < enemyCount; i++)
+            {
+                EnemyAI ai = enemiesForPlatform[i];
+                claimedPlatformPaths.Remove(ai);
+
+                Vector3 goalPos = ai.assignedTargetTransform != null ? ai.assignedTargetTransform.position : cachedPlayer.position;
+                enemyGoalPositions[i] = goalPos;
+                enemyRegisteredOrders[i] = registered.IndexOf(ai);
+
+                Collider enemyCol = ai.CurrentGroundCollider != null ? ai.CurrentGroundCollider : ai.LastGroundCollider;
+                PlatformEntries enemyCurrentPlatform = PlatformEntries.FromCollider(enemyCol);
+
+                for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
                 {
+                    int entryIndex = validEntries[eIdx];
+                    var candidates = new List<PlatformEntries.CandidatePlatformPath>(maxCandidates);
+                    platform.FindKShortestPathsToPlatform(
+                        ai.transform.position,
+                        enemyCurrentPlatform,
+                        goalPos,
+                        maxCandidates,
+                        candidates,
+                        null,
+                        entryIndex);
+
+                    perEntryCandidates[i, eIdx] = candidates;
+                    bestEntryCost[i, eIdx] = candidates.Count > 0 ? candidates[0].totalCost : float.MaxValue;
+                }
+            }
+
+            // Phase 1b: Evenly distribute main entries first, pairing closest enemy to closest available entry
+            var entryAssignedCounts = new int[validEntryCount];
+            var enemyAssignedValidIdx = new int[enemyCount];
+            for (int i = 0; i < enemyCount; i++) enemyAssignedValidIdx[i] = -1;
+
+            int unassignedRemaining = enemyCount;
+            while (unassignedRemaining > 0)
+            {
+                int minReachableCount = int.MaxValue;
+                for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
+                {
+                    bool hasReachableEnemy = false;
+                    for (int i = 0; i < enemyCount; i++)
+                    {
+                        if (enemyAssignedValidIdx[i] < 0 && bestEntryCost[i, eIdx] < float.MaxValue)
+                        {
+                            hasReachableEnemy = true;
+                            break;
+                        }
+                    }
+                    if (hasReachableEnemy && entryAssignedCounts[eIdx] < minReachableCount)
+                    {
+                        minReachableCount = entryAssignedCounts[eIdx];
+                    }
+                }
+
+                bool useDirectFallback = minReachableCount == int.MaxValue;
+                int targetCount = minReachableCount;
+                if (useDirectFallback)
+                {
+                    targetCount = int.MaxValue;
+                    for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
+                    {
+                        if (entryAssignedCounts[eIdx] < targetCount)
+                            targetCount = entryAssignedCounts[eIdx];
+                    }
+                }
+
+                int bestEnemy = -1;
+                int bestEntry = -1;
+                float bestPairCost = float.MaxValue;
+
+                for (int i = 0; i < enemyCount; i++)
+                {
+                    if (enemyAssignedValidIdx[i] >= 0) continue;
                     EnemyAI ai = enemiesForPlatform[i];
-                    if (assignedPlatformEntryIndices.TryGetValue(ai, out int existingIdx) &&
-                        existingIdx >= 0 && existingIdx < entryCount &&
-                        platform.entries[existingIdx] != null &&
-                        ai.CurrentAssignedPlatform == platform &&
-                        ai.assignedPlatformEntryTarget != null)
+
+                    for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
                     {
-                        counts[existingIdx]++;
-                    }
-                    else
-                    {
-                        needsAssignment.Add(ai);
+                        if (entryAssignedCounts[eIdx] != targetCount) continue;
+
+                        float pairCost = useDirectFallback
+                            ? Vector2.Distance(ai.transform.position, platform.entries[validEntries[eIdx]].position)
+                            : bestEntryCost[i, eIdx];
+                        if (pairCost >= float.MaxValue) continue;
+
+                        bool isBetter = pairCost < bestPairCost - 0.001f ||
+                            (Mathf.Abs(pairCost - bestPairCost) <= 0.001f &&
+                             (bestEnemy < 0 ||
+                              enemyRegisteredOrders[i] < enemyRegisteredOrders[bestEnemy] ||
+                              (enemyRegisteredOrders[i] == enemyRegisteredOrders[bestEnemy] && eIdx < bestEntry)));
+
+                        if (isBetter)
+                        {
+                            bestPairCost = pairCost;
+                            bestEnemy = i;
+                            bestEntry = eIdx;
+                        }
                     }
                 }
+
+                if (bestEnemy < 0 || bestEntry < 0) break;
+
+                enemyAssignedValidIdx[bestEnemy] = bestEntry;
+                entryAssignedCounts[bestEntry]++;
+                unassignedRemaining--;
             }
-            else
+
+            // Phase 2: Sort enemies by shortest path cost to their assigned entry and claim distinct (< X% similar) routes
+            var enemyItems = new List<EnemyCandidateGroupItem>(enemyCount);
+            for (int i = 0; i < enemyCount; i++)
             {
-                needsAssignment.AddRange(enemiesForPlatform);
-            }
-
-            ShuffleList(needsAssignment);
-
-            int randomStartOffset = Random.Range(0, entryCount);
-
-            for (int i = 0; i < needsAssignment.Count; i++)
-            {
-                EnemyAI ai = needsAssignment[i];
-                int bestIdx = -1;
-                int minCount = int.MaxValue;
-
-                for (int e = 0; e < entryCount; e++)
+                int assignedValid = enemyAssignedValidIdx[i] >= 0 ? enemyAssignedValidIdx[i] : 0;
+                enemyItems.Add(new EnemyCandidateGroupItem
                 {
-                    int candidateIdx = (randomStartOffset + e) % entryCount;
-                    if (platform.entries[candidateIdx] == null) continue;
-                    if (counts[candidateIdx] < minCount)
+                    enemyIdx = i,
+                    ai = enemiesForPlatform[i],
+                    goalPos = enemyGoalPositions[i],
+                    assignedValidEntryIdx = assignedValid,
+                    assignedShortestCost = bestEntryCost[i, assignedValid],
+                    registeredOrder = enemyRegisteredOrders[i]
+                });
+            }
+
+            enemyItems.Sort((a, b) =>
+            {
+                int cmp = a.assignedShortestCost.CompareTo(b.assignedShortestCost);
+                return cmp != 0 ? cmp : a.registeredOrder.CompareTo(b.registeredOrder);
+            });
+
+            var claimedStepsForGroup = new List<List<PlatformEntries.EntryWaypointStep>>(activeDetourRemainingPaths);
+
+            for (int i = 0; i < enemyItems.Count; i++)
+            {
+                EnemyCandidateGroupItem item = enemyItems[i];
+                EnemyAI ai = item.ai;
+                int assignedEntryIndex = validEntries[item.assignedValidEntryIdx];
+                List<PlatformEntries.CandidatePlatformPath> candidates = perEntryCandidates[item.enemyIdx, item.assignedValidEntryIdx];
+
+                PlatformEntries.CandidatePlatformPath bestDistinct = null;
+                PlatformEntries.CandidatePlatformPath bestFallback = null;
+                float bestFallbackSimilarity = float.MaxValue;
+
+                if (candidates != null)
+                {
+                    for (int c = 0; c < candidates.Count; c++)
                     {
-                        minCount = counts[candidateIdx];
-                        bestIdx = candidateIdx;
+                        PlatformEntries.CandidatePlatformPath cand = candidates[c];
+                        float maxSim = ComputeMaxSimilarityAgainstClaimed(cand.steps, claimedStepsForGroup);
+
+                        if (!IsSimilarityConflict(maxSim, samePathThresholdPercent))
+                        {
+                            if (bestDistinct == null)
+                                bestDistinct = cand;
+                            break;
+                        }
+
+                        if (maxSim < bestFallbackSimilarity - 0.01f ||
+                            (Mathf.Abs(maxSim - bestFallbackSimilarity) <= 0.01f &&
+                             (bestFallback == null || cand.totalCost < bestFallback.totalCost)))
+                        {
+                            bestFallbackSimilarity = maxSim;
+                            bestFallback = cand;
+                        }
                     }
                 }
 
-                if (bestIdx < 0) continue;
+                // Hysteresis: keep current valid non-conflicting path if already targeting the same assigned main entry
+                if (!forceReassignAll &&
+                    ai.CurrentAssignedPlatform == platform &&
+                    ai.CurrentAssignedEntryIndex == assignedEntryIndex &&
+                    ai.ActiveEntryPath != null &&
+                    ai.ActiveEntryStepIndex < ai.ActiveEntryPath.Count)
+                {
+                    List<PlatformEntries.EntryWaypointStep> currentRemaining = ExtractRemainingSteps(ai);
+                    if (currentRemaining != null && currentRemaining.Count > 0)
+                    {
+                        float currentMaxSim = ComputeMaxSimilarityAgainstClaimed(currentRemaining, claimedStepsForGroup);
+                        if (!IsSimilarityConflict(currentMaxSim, samePathThresholdPercent))
+                        {
+                            float currentCost = PlatformEntries.ComputeRemainingPathCost(
+                                ai.transform.position,
+                                currentRemaining,
+                                0,
+                                item.goalPos);
 
-                counts[bestIdx]++;
-                Transform chosenEntry = platform.entries[bestIdx];
-                assignedPlatformEntryIndices[ai] = bestIdx;
-                assignedPlatformEntries[ai] = chosenEntry;
-                ai.SetAssignedPlatformEntry(platform, bestIdx);
+                            if (bestDistinct == null || currentCost <= bestDistinct.totalCost + pathSwitchHysteresis)
+                            {
+                                claimedPlatformPaths[ai] = currentRemaining;
+                                claimedStepsForGroup.Add(currentRemaining);
+                                continue;
+                            }
+                        }
+                    }
+                }
+
+                PlatformEntries.CandidatePlatformPath chosen = bestDistinct ?? bestFallback;
+                if (chosen != null && chosen.targetEntryIndex >= 0 && chosen.targetEntryIndex < platform.entries.Count)
+                {
+                    var copiedSteps = new List<PlatformEntries.EntryWaypointStep>(chosen.steps);
+                    claimedPlatformPaths[ai] = copiedSteps;
+                    claimedStepsForGroup.Add(copiedSteps);
+
+                    assignedPlatformEntryIndices[ai] = chosen.targetEntryIndex;
+                    assignedPlatformEntries[ai] = platform.entries[chosen.targetEntryIndex];
+                    ai.SetAssignedPlatformPath(platform, chosen.targetEntryIndex, chosen.steps);
+                }
+                else
+                {
+                    assignedPlatformEntryIndices[ai] = assignedEntryIndex;
+                    assignedPlatformEntries[ai] = platform.entries[assignedEntryIndex];
+                    ai.SetAssignedPlatformEntry(platform, assignedEntryIndex);
+                }
             }
         }
+    }
+
+    bool HasAnyClaimedPathConflict()
+    {
+        if (claimedPlatformPaths.Count < 2) return false;
+
+        var activePaths = new List<List<PlatformEntries.EntryWaypointStep>>(claimedPlatformPaths.Count);
+        foreach (var kvp in claimedPlatformPaths)
+        {
+            if (kvp.Key != null && kvp.Key.IsActiveForCoordination && kvp.Value != null && kvp.Value.Count > 0)
+                activePaths.Add(kvp.Value);
+        }
+
+        for (int i = 0; i < activePaths.Count; i++)
+        {
+            for (int j = i + 1; j < activePaths.Count; j++)
+            {
+                float sim = PlatformEntries.ComputeWaypointPathSimilarityPercent(activePaths[i], activePaths[j]);
+                if (IsSimilarityConflict(sim, samePathThresholdPercent))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    static float ComputeMaxSimilarityAgainstClaimed(
+        IReadOnlyList<PlatformEntries.EntryWaypointStep> candidateSteps,
+        List<List<PlatformEntries.EntryWaypointStep>> claimedPaths)
+    {
+        float maxSim = 0f;
+        for (int i = 0; i < claimedPaths.Count; i++)
+        {
+            float sim = PlatformEntries.ComputeWaypointPathSimilarityPercent(candidateSteps, claimedPaths[i]);
+            if (sim > maxSim) maxSim = sim;
+        }
+        return maxSim;
+    }
+
+    static List<PlatformEntries.EntryWaypointStep> ExtractRemainingSteps(EnemyAI ai)
+    {
+        if (ai == null || ai.ActiveEntryPath == null) return null;
+        int start = Mathf.Max(0, ai.ActiveEntryStepIndex);
+        if (start >= ai.ActiveEntryPath.Count) return null;
+
+        var remaining = new List<PlatformEntries.EntryWaypointStep>(ai.ActiveEntryPath.Count - start);
+        for (int i = start; i < ai.ActiveEntryPath.Count; i++)
+        {
+            if (ai.ActiveEntryPath[i].target != null)
+                remaining.Add(ai.ActiveEntryPath[i]);
+        }
+        return remaining;
     }
 
     /// <summary>
@@ -699,22 +1006,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return null;
     }
 
-    static void ShuffleList<T>(List<T> list)
-    {
-        for (int i = list.Count - 1; i > 0; i--)
-        {
-            int j = Random.Range(0, i + 1);
-            T temp = list[i];
-            list[i] = list[j];
-            list[j] = temp;
-        }
-    }
-
     /// <summary>
     /// Evaluates whether the newly calculated path for <paramref name="requester"/> overlaps
-    /// by more than the similarity threshold percentage (e.g. > 90%) with any other living enemy's active path.
-    /// If it does, outputs the overlapping nodes and indicates whether <paramref name="requester"/> should yield
-    /// and detour to another platform (the closer/lead enemy stays on the direct path).
+    /// by at least <see cref="samePathThresholdPercent"/> (or <paramref name="thresholdPercent"/>) with any other
+    /// living enemy's active path. If it does, outputs the overlapping nodes and indicates whether
+    /// <paramref name="requester"/> should yield and detour (the shorter/lead enemy stays on the direct path).
     /// </summary>
     public bool TryCheckAndRegisterPath(EnemyAI requester, List<GraphNode> candidateNodes, float thresholdPercent, HashSet<GraphNode> overlappingNodesOut)
     {
@@ -727,7 +1023,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
         if (requester == null || candidateNodes == null || candidateNodes.Count == 0)
             return false;
 
-        float effectiveThreshold = Mathf.Clamp(thresholdPercent, 0f, 100f);
+        float effectiveThreshold = Mathf.Clamp(samePathThresholdPercent, 0f, 100f);
 
         bool foundSamePath = false;
         if (candidateNodes.Count > 1)
@@ -744,12 +1040,28 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 ? (requester.transform.position - playerPos).sqrMagnitude
                 : 0f;
 
+            claimedPlatformPaths.TryGetValue(requester, out List<PlatformEntries.EntryWaypointStep> reqClaimed);
+            float requesterRemainingCost = (reqClaimed != null && reqClaimed.Count > 0)
+                ? PlatformEntries.ComputeRemainingPathCost(requester.transform.position, reqClaimed, 0, requester.AssignedPlayerTargetPosition)
+                : float.MaxValue;
+
             foreach (var kvp in activeEnemyPaths)
             {
                 EnemyAI other = kvp.Key;
                 List<GraphNode> otherNodes = kvp.Value;
                 if (other == null || other == requester || !other.IsActiveForCoordination || otherNodes == null || otherNodes.Count <= 1)
                     continue;
+
+                // If both enemies are already on distinct macro platform routes (< X% similar),
+                // do not trigger a false A* reroute/detour just for sharing initial floor nodes.
+                if (reqClaimed != null && reqClaimed.Count > 0 &&
+                    claimedPlatformPaths.TryGetValue(other, out List<PlatformEntries.EntryWaypointStep> otherClaimed) &&
+                    otherClaimed != null && otherClaimed.Count > 0)
+                {
+                    float macroSim = PlatformEntries.ComputeWaypointPathSimilarityPercent(reqClaimed, otherClaimed);
+                    if (!IsSimilarityConflict(macroSim, effectiveThreshold))
+                        continue;
+                }
 
                 int sharedCount = 0;
                 for (int i = 0; i < otherNodes.Count; i++)
@@ -763,17 +1075,29 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 int minLen = Mathf.Min(candidateNodes.Count, otherNodes.Count);
                 float similarityPercent = (minLen > 0) ? (sharedCount / (float)minLen) * 100f : 0f;
 
-                if (similarityPercent > effectiveThreshold)
+                if (IsSimilarityConflict(similarityPercent, effectiveThreshold))
                 {
                     foundSamePath = true;
 
                     if (!other.IsFollowingDetourPlatform)
                     {
-                        float otherDistSq = cachedPlayer != null
-                            ? (other.transform.position - playerPos).sqrMagnitude
-                            : 0f;
-                        bool otherIsLead = otherDistSq < requesterDistSq - 0.01f ||
-                                           (Mathf.Abs(otherDistSq - requesterDistSq) <= 0.01f && registered.IndexOf(other) < registered.IndexOf(requester));
+                        bool otherIsLead;
+                        if (reqClaimed != null && reqClaimed.Count > 0 &&
+                            claimedPlatformPaths.TryGetValue(other, out List<PlatformEntries.EntryWaypointStep> otherPath) &&
+                            otherPath != null && otherPath.Count > 0)
+                        {
+                            float otherCost = PlatformEntries.ComputeRemainingPathCost(other.transform.position, otherPath, 0, other.AssignedPlayerTargetPosition);
+                            otherIsLead = otherCost < requesterRemainingCost - 0.05f ||
+                                          (Mathf.Abs(otherCost - requesterRemainingCost) <= 0.05f && registered.IndexOf(other) < registered.IndexOf(requester));
+                        }
+                        else
+                        {
+                            float otherDistSq = cachedPlayer != null
+                                ? (other.transform.position - playerPos).sqrMagnitude
+                                : 0f;
+                            otherIsLead = otherDistSq < requesterDistSq - 0.01f ||
+                                          (Mathf.Abs(otherDistSq - requesterDistSq) <= 0.01f && registered.IndexOf(other) < registered.IndexOf(requester));
+                        }
                         if (otherIsLead)
                         {
                             shouldDetour = true;
@@ -927,6 +1251,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
         assignedEnemyPlatforms.Remove(ai);
         assignedPlatformEntryIndices.Remove(ai);
         assignedPlatformEntries.Remove(ai);
+        claimedPlatformPaths.Remove(ai);
 
         RefreshPlatformEntryAssignments(false);
     }
