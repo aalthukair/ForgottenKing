@@ -1,19 +1,37 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
+public enum RoundState
+{
+    Idle,
+    Intermission,
+    InProgress,
+    Victory,
+    GameOver
+}
+
 /// <summary>
-/// Spawns enemies at random valid positions in the level.
-/// Exposes round-scaling parameters and <see cref="SpawnRound"/> so future round logic
-/// can drive wave progression; on scene start it spawns round 1 when enabled.
+/// Manages wave-based round progression and spawns enemies at random valid positions.
+/// Tracks all enemies spawned for the current round and automatically starts the next
+/// round once every enemy in the current round has been killed.
 /// </summary>
 public class SpawnController : MonoBehaviour
 {
+    public static SpawnController Instance { get; private set; }
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticState()
+    {
+        Instance = null;
+    }
+
     [Header("Prefabs")]
     [Tooltip("Enemy prefabs to choose from randomly when spawning.")]
     public GameObject[] enemyPrefabs;
 
     [Header("Round Counts")]
-    [Tooltip("Automatically spawn round 1 when the scene starts.")]
+    [Tooltip("Automatically start round 1 when the scene starts.")]
     public bool spawnOnStart = true;
     [Tooltip("Number of enemies spawned in the first round.")]
     [Min(0)] public int firstRoundCount = 5;
@@ -23,6 +41,30 @@ public class SpawnController : MonoBehaviour
     [Min(0)] public int maxEnemiesPerRound = 30;
     [Tooltip("Optional per-round overrides (index 0 = round 1). Values > 0 override the formula.")]
     public int[] roundCountOverrides;
+
+    [Header("Round Progression")]
+    [Tooltip("Automatically advance to the next round when all enemies in the current round are killed.")]
+    public bool autoAdvanceRounds = true;
+    [Tooltip("Seconds of breathing room between clearing a round and spawning the next round.")]
+    [Min(0f)] public float timeBetweenRounds = 3f;
+    [Tooltip("Optional delay before round 1 starts when spawnOnStart is enabled.")]
+    [Min(0f)] public float initialRoundDelay = 0f;
+    [Tooltip("Total rounds to clear for Victory (0 = endless).")]
+    [Min(0)] public int maxRounds = 0;
+    [Tooltip("Delay between individual enemy spawns within a round (0 = spawn all at once).")]
+    [Min(0f)] public float spawnInterval = 0f;
+
+    [Header("Round Scaling & Rewards")]
+    [Tooltip("Additional fraction of max health per round after round 1 (e.g. 0.1 = +10% per round).")]
+    [Min(0f)] public float healthScalePerRound = 0.1f;
+    [Tooltip("Additional fraction of attack damage per round after round 1 (e.g. 0.05 = +5% per round).")]
+    [Min(0f)] public float damageScalePerRound = 0.05f;
+    [Tooltip("Health restored to the player upon clearing a round (0 = no heal).")]
+    [Min(0f)] public float healPlayerBetweenRounds = 15f;
+
+    [Header("UI")]
+    [Tooltip("Automatically create a runtime RoundUI overlay if none exists in the scene.")]
+    public bool showRoundUI = true;
 
     [Header("Spawn Area")]
     [Tooltip("Minimum horizontal X position for random spawns.")]
@@ -52,11 +94,37 @@ public class SpawnController : MonoBehaviour
 
     [Header("Debug (read-only)")]
     public int currentRound;
+    public RoundState state = RoundState.Idle;
+    public int totalKills;
+    public int roundKills;
     public List<Enemy> spawnedEnemies = new List<Enemy>();
 
-    Transform playerTransform;
+    public event Action<int> OnRoundStarted;
+    public event Action<int> OnRoundCleared;
+    public event Action<int, int> OnEnemyCountChanged;
+    public event Action<int> OnAllRoundsCompleted;
+    public event Action<int> OnGameOver;
 
-    /// <summary>Number of spawned enemies that are still alive.</summary>
+    Transform playerTransform;
+    PlayerCombat playerCombat;
+    int currentRoundTotalEnemies;
+    int remainingToSpawn;
+    int pendingRound;
+    float nextRoundTimer;
+    float spawnIntervalTimer;
+    int lastReportedRemaining = -1;
+
+    public RoundState State => state;
+    public int CurrentRound => currentRound;
+    public int PendingRound => pendingRound;
+    public int TotalEnemiesInRound => currentRoundTotalEnemies;
+    public int EnemiesRemaining => AliveEnemyCount + remainingToSpawn;
+    public int TotalKills => totalKills;
+    public int RoundKills => roundKills;
+    public float NextRoundCountdown => Mathf.Max(0f, nextRoundTimer);
+    public bool IsIntermission => state == RoundState.Intermission;
+
+    /// <summary>Number of currently spawned enemies that are still alive.</summary>
     public int AliveEnemyCount
     {
         get
@@ -78,6 +146,8 @@ public class SpawnController : MonoBehaviour
 
     void Awake()
     {
+        if (Instance == null) Instance = this;
+
         CachePlayer();
         // Platforms operate at z = 0; auto-correct legacy -9f serialized value if present
         if (Mathf.Approximately(spawnZ, -9f))
@@ -86,20 +156,146 @@ public class SpawnController : MonoBehaviour
         }
     }
 
+    void OnEnable()
+    {
+        Enemy.OnAnyEnemyDied += HandleEnemyDied;
+    }
+
+    void OnDisable()
+    {
+        Enemy.OnAnyEnemyDied -= HandleEnemyDied;
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+    }
+
     void Start()
     {
         CachePlayer();
+
+        if (showRoundUI && UnityEngine.Object.FindAnyObjectByType<RoundUI>() == null)
+        {
+            var uiGo = new GameObject("RoundUI");
+            var ui = uiGo.AddComponent<RoundUI>();
+            ui.Bind(this);
+        }
+
         if (spawnOnStart)
         {
-            SpawnRound(1);
+            StartRounds();
+        }
+    }
+
+    void Update()
+    {
+        CachePlayer();
+
+        if (playerCombat != null && playerCombat.IsDead)
+        {
+            if (state != RoundState.GameOver && state != RoundState.Idle)
+            {
+                state = RoundState.GameOver;
+                remainingToSpawn = 0;
+                nextRoundTimer = 0f;
+                OnGameOver?.Invoke(currentRound);
+            }
+            return;
+        }
+
+        if (state == RoundState.Intermission)
+        {
+            nextRoundTimer -= Time.deltaTime;
+            if (nextRoundTimer <= 0f)
+            {
+                nextRoundTimer = 0f;
+                SpawnRound(Mathf.Max(1, pendingRound));
+            }
+            return;
+        }
+
+        if (state != RoundState.InProgress) return;
+
+        if (remainingToSpawn > 0)
+        {
+            spawnIntervalTimer -= Time.deltaTime;
+            if (spawnIntervalTimer <= 0f)
+            {
+                SpawnScaledEnemyForCurrentRound();
+                remainingToSpawn--;
+                spawnIntervalTimer = spawnInterval;
+                NotifyEnemyCountIfChanged();
+            }
+        }
+
+        int remaining = EnemiesRemaining;
+        if (remaining != lastReportedRemaining)
+        {
+            lastReportedRemaining = remaining;
+            OnEnemyCountChanged?.Invoke(remaining, currentRoundTotalEnemies);
+        }
+
+        if (remaining == 0)
+        {
+            CompleteCurrentRound();
         }
     }
 
     void CachePlayer()
     {
-        if (playerTransform != null) return;
-        PlayerCombat player = Object.FindFirstObjectByType<PlayerCombat>();
-        if (player != null) playerTransform = player.transform;
+        if (playerCombat == null)
+        {
+            playerCombat = UnityEngine.Object.FindAnyObjectByType<PlayerCombat>();
+            if (playerCombat != null) playerTransform = playerCombat.transform;
+        }
+        else if (playerTransform == null)
+        {
+            playerTransform = playerCombat.transform;
+        }
+    }
+
+    /// <summary>Starts the rounds loop from round 1.</summary>
+    public void StartRounds()
+    {
+        totalKills = 0;
+        roundKills = 0;
+        currentRound = 0;
+        remainingToSpawn = 0;
+
+        if (initialRoundDelay > 0f)
+        {
+            pendingRound = 1;
+            nextRoundTimer = initialRoundDelay;
+            state = RoundState.Intermission;
+        }
+        else
+        {
+            SpawnRound(1);
+        }
+    }
+
+    /// <summary>Destroys all currently spawned enemies and restarts from round 1.</summary>
+    public void RestartRounds()
+    {
+        for (int i = spawnedEnemies.Count - 1; i >= 0; i--)
+        {
+            if (spawnedEnemies[i] != null)
+            {
+                Destroy(spawnedEnemies[i].gameObject);
+            }
+        }
+        spawnedEnemies.Clear();
+        StartRounds();
+    }
+
+    /// <summary>Immediately skips any intermission and begins the next round.</summary>
+    public void ForceNextRound()
+    {
+        int next = state == RoundState.Intermission && pendingRound > 0
+            ? pendingRound
+            : currentRound + 1;
+        SpawnRound(Mathf.Max(1, next));
     }
 
     /// <summary>Computes how many enemies should be spawned for the given 1-based round.</summary>
@@ -122,19 +318,52 @@ public class SpawnController : MonoBehaviour
     /// <summary>Spawns the configured number of random enemies for the given 1-based round.</summary>
     public void SpawnRound(int round)
     {
+        CleanupInactiveCorpses();
+
         currentRound = Mathf.Max(1, round);
+        pendingRound = 0;
+        nextRoundTimer = 0f;
+        roundKills = 0;
+        remainingToSpawn = 0;
+
         if (enemyPrefabs == null || enemyPrefabs.Length == 0)
         {
             Debug.LogWarning("[SpawnController] No enemy prefabs assigned.", this);
+            state = RoundState.Idle;
             return;
         }
 
         CachePlayer();
         int count = GetEnemyCountForRound(currentRound);
-        for (int i = 0; i < count; i++)
+        currentRoundTotalEnemies = count;
+        state = RoundState.InProgress;
+
+        if (count == 0)
         {
-            SpawnRandomEnemy();
+            lastReportedRemaining = 0;
+            OnRoundStarted?.Invoke(currentRound);
+            OnEnemyCountChanged?.Invoke(0, 0);
+            CompleteCurrentRound();
+            return;
         }
+
+        if (spawnInterval <= 0f)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                SpawnScaledEnemyForCurrentRound();
+            }
+        }
+        else
+        {
+            SpawnScaledEnemyForCurrentRound();
+            remainingToSpawn = count - 1;
+            spawnIntervalTimer = spawnInterval;
+        }
+
+        lastReportedRemaining = EnemiesRemaining;
+        OnRoundStarted?.Invoke(currentRound);
+        OnEnemyCountChanged?.Invoke(lastReportedRemaining, currentRoundTotalEnemies);
     }
 
     /// <summary>Spawns a single random enemy prefab at a valid random position.</summary>
@@ -153,10 +382,95 @@ public class SpawnController : MonoBehaviour
         return enemy;
     }
 
+    Enemy SpawnScaledEnemyForCurrentRound()
+    {
+        Enemy enemy = SpawnRandomEnemy();
+        if (enemy == null) return null;
+
+        int roundsPastFirst = Mathf.Max(0, currentRound - 1);
+        float hpMult = 1f + roundsPastFirst * healthScalePerRound;
+        float dmgMult = 1f + roundsPastFirst * damageScalePerRound;
+        enemy.ApplyRoundScaling(hpMult, dmgMult);
+        return enemy;
+    }
+
+    void HandleEnemyDied(Enemy deadEnemy)
+    {
+        if (state != RoundState.InProgress || deadEnemy == null) return;
+        if (!spawnedEnemies.Contains(deadEnemy)) return;
+
+        totalKills++;
+        roundKills++;
+        NotifyEnemyCountIfChanged();
+
+        if (EnemiesRemaining == 0)
+        {
+            CompleteCurrentRound();
+        }
+    }
+
+    void NotifyEnemyCountIfChanged()
+    {
+        int remaining = EnemiesRemaining;
+        if (remaining == lastReportedRemaining) return;
+        lastReportedRemaining = remaining;
+        OnEnemyCountChanged?.Invoke(remaining, currentRoundTotalEnemies);
+    }
+
+    void CompleteCurrentRound()
+    {
+        if (state != RoundState.InProgress) return;
+
+        OnRoundCleared?.Invoke(currentRound);
+
+        if (healPlayerBetweenRounds > 0f && playerCombat != null && !playerCombat.IsDead)
+        {
+            playerCombat.health = Mathf.Min(playerCombat.maxHealth, playerCombat.health + healPlayerBetweenRounds);
+        }
+
+        if (maxRounds > 0 && currentRound >= maxRounds)
+        {
+            state = RoundState.Victory;
+            OnAllRoundsCompleted?.Invoke(currentRound);
+            return;
+        }
+
+        if (autoAdvanceRounds)
+        {
+            pendingRound = currentRound + 1;
+            nextRoundTimer = timeBetweenRounds;
+            state = RoundState.Intermission;
+        }
+        else
+        {
+            state = RoundState.Idle;
+        }
+    }
+
+    /// <summary>Destroys corpses that have already finished their absorb window and deactivated.</summary>
+    void CleanupInactiveCorpses()
+    {
+        for (int i = spawnedEnemies.Count - 1; i >= 0; i--)
+        {
+            Enemy e = spawnedEnemies[i];
+            if (e == null)
+            {
+                spawnedEnemies.RemoveAt(i);
+                continue;
+            }
+
+            if (e.IsDead && !e.gameObject.activeSelf)
+            {
+                Destroy(e.gameObject);
+                spawnedEnemies.RemoveAt(i);
+            }
+        }
+    }
+
     GameObject PickRandomPrefab()
     {
         if (enemyPrefabs == null || enemyPrefabs.Length == 0) return null;
-        int startIndex = Random.Range(0, enemyPrefabs.Length);
+        int startIndex = UnityEngine.Random.Range(0, enemyPrefabs.Length);
         for (int i = 0; i < enemyPrefabs.Length; i++)
         {
             GameObject candidate = enemyPrefabs[(startIndex + i) % enemyPrefabs.Length];
@@ -169,13 +483,13 @@ public class SpawnController : MonoBehaviour
     {
         float lowX = Mathf.Min(minX, maxX);
         float highX = Mathf.Max(minX, maxX);
-        float chosenX = Random.Range(lowX, highX);
+        float chosenX = UnityEngine.Random.Range(lowX, highX);
         float chosenY = fallbackSpawnY;
         bool foundAnyGround = false;
 
         for (int attempt = 0; attempt < maxPlacementAttempts; attempt++)
         {
-            float candidateX = Random.Range(lowX, highX);
+            float candidateX = UnityEngine.Random.Range(lowX, highX);
             if (!TryFindGroundY(candidateX, out float groundY))
             {
                 continue;
@@ -232,7 +546,7 @@ public class SpawnController : MonoBehaviour
 
             if (validCount > 0)
             {
-                int pick = Random.Range(0, validCount);
+                int pick = UnityEngine.Random.Range(0, validCount);
                 for (int i = 0; i < hits.Length; i++)
                 {
                     if (hits[i].normal.y < 0.5f) continue;

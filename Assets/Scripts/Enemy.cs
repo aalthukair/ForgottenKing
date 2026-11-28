@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 /// <summary>
@@ -118,6 +119,15 @@ public class Enemy : MonoBehaviour, IDamageable
     static readonly int H_IsDead      = Animator.StringToHash("IsDead");
     static readonly int H_StateAttack1 = Animator.StringToHash("Attack1");
     static readonly int H_StateAttack2 = Animator.StringToHash("Attack2");
+
+    public event Action<Enemy> Died;
+    public static event Action<Enemy> OnAnyEnemyDied;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticState()
+    {
+        OnAnyEnemyDied = null;
+    }
 
     // --- IDamageable ---
     public bool IsDead => dead;
@@ -392,6 +402,23 @@ public class Enemy : MonoBehaviour, IDamageable
         if (Application.isPlaying)
         {
             EnemyFlankCoordinator.Instance?.OnEnemyKilled(this);
+            Died?.Invoke(this);
+            OnAnyEnemyDied?.Invoke(this);
+        }
+    }
+
+    /// <summary>Scales this enemy's health and attack damage for higher rounds.</summary>
+    public void ApplyRoundScaling(float healthMultiplier, float damageMultiplier)
+    {
+        if (healthMultiplier > 0f && !Mathf.Approximately(healthMultiplier, 1f))
+        {
+            maxHealth = Mathf.Max(1f, maxHealth * healthMultiplier);
+            health = maxHealth;
+        }
+        if (damageMultiplier > 0f && !Mathf.Approximately(damageMultiplier, 1f))
+        {
+            attack1Damage *= damageMultiplier;
+            attack2Damage *= damageMultiplier;
         }
     }
 
@@ -417,7 +444,7 @@ public class Enemy : MonoBehaviour, IDamageable
     {
         if (dead || IsStunned) return;
         if (anim == null) return;
-        int pick = index >= 0 ? index : Random.Range(0, Mathf.Max(1, attackCount));
+        int pick = index >= 0 ? index : UnityEngine.Random.Range(0, Mathf.Max(1, attackCount));
         CurrentAttackIndex = pick;
         float clipLen = (attackDurations != null && pick < attackDurations.Length) ? attackDurations[pick] : 0.6f;
         // End the active attack state when the slash finishes (0.52s) rather than lingering into idle recovery,
