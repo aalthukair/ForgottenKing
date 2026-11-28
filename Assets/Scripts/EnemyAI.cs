@@ -145,6 +145,8 @@ public class EnemyAI : MonoBehaviour
     public float groundCheckDist = 0.12f;
     public float groundCastLift = 0.10f;
     [Range(0f, 1f)] public float minGroundNormalY = 0.5f;
+    [Tooltip("Grace seconds before reporting airborne to the Animator when not intentionally jumping.")]
+    public float airborneAnimGrace = 0.08f;
 
     [Header("Platform Navigation")]
     [Tooltip("Minimum vertical elevation difference to trigger a jump toward an elevated platform or target.")]
@@ -203,6 +205,7 @@ public class EnemyAI : MonoBehaviour
     bool airAttackTriggered;
     float jumpWindupTimer;
     bool jumpAttackLaunched;
+    float ungroundedTimer;
 
     static readonly int H_Grounded = Animator.StringToHash("Grounded");
     static readonly int H_VelY     = Animator.StringToHash("VelY");
@@ -216,11 +219,15 @@ public class EnemyAI : MonoBehaviour
         destSetter = GetComponent<AIDestinationSetter>();
         seeker = GetComponent<Seeker>();
         astarAI = GetComponent<IAstarAI>();
+        if (astarAI != null) astarAI.canMove = false;
         FindTarget();
     }
 
     void OnEnable()
     {
+        if (astarAI == null) astarAI = GetComponent<IAstarAI>();
+        if (astarAI != null) astarAI.canMove = false;
+
         if (seeker == null) seeker = GetComponent<Seeker>();
         if (seeker != null)
         {
@@ -618,7 +625,8 @@ public class EnemyAI : MonoBehaviour
 
         if (anim != null)
         {
-            anim.SetBool(H_Grounded, grounded);
+            bool animGrounded = grounded || (ungroundedTimer < airborneAnimGrace && rb.linearVelocity.y <= 1.0f);
+            anim.SetBool(H_Grounded, animGrounded);
             anim.SetFloat(H_VelY, rb.linearVelocity.y);
         }
     }
@@ -634,6 +642,11 @@ public class EnemyAI : MonoBehaviour
 
         UpdatePlatformPassThrough();
         UpdateGrounded();
+
+        if (grounded)
+            ungroundedTimer = 0f;
+        else
+            ungroundedTimer += Time.fixedDeltaTime;
 
         if (!grounded && extraGravity > 0f)
         {
@@ -692,6 +705,7 @@ public class EnemyAI : MonoBehaviour
                     {
                         jumpAttackLaunched = true;
                         grounded = false;
+                        ungroundedTimer = airborneAnimGrace;
                         float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
                         float launchVy = jumpVelocity;
                         if (dyToQueued > 0.5f)
@@ -720,7 +734,7 @@ public class EnemyAI : MonoBehaviour
             return;
         }
 
-        enemy.SetFacing(targetingPlatformEntryFirst ? dirToQueued : dirToPlayer);
+        enemy.SetFacing(targetingPlatformEntryFirst && absDxToQueued > 0.2f ? dirToQueued : dirToPlayer);
 
         bool playerExecutingTeleport = targetWarp != null && (targetWarp.IsExecuting || targetWarp.IsSlowing);
 
@@ -768,8 +782,16 @@ public class EnemyAI : MonoBehaviour
                 return;
             }
 
-            float desiredVx = Mathf.Clamp(dirToQueued * walkSpeed + sepEntry, -walkSpeed, walkSpeed);
-            MoveHorizontalToward(desiredVx);
+            if (absDxToQueued <= 0.35f && Mathf.Abs(sepEntry) < 0.1f)
+            {
+                BrakeHorizontal();
+            }
+            else
+            {
+                float desiredDir = absDxToQueued > 0.35f ? dirToQueued : 0f;
+                float desiredVx = Mathf.Clamp(desiredDir * walkSpeed + sepEntry, -walkSpeed, walkSpeed);
+                MoveHorizontalToward(desiredVx);
+            }
             return;
         }
 
@@ -907,6 +929,7 @@ public class EnemyAI : MonoBehaviour
         dashCooldownTimer = dashCooldown;
         airAttackTriggered = false;
         grounded = false;
+        ungroundedTimer = airborneAnimGrace;
 
         float gravity = Mathf.Abs(Physics.gravity.y) + Mathf.Max(0f, extraGravity);
         float targetHeight = Mathf.Max(1.5f, elevDy + 0.85f);
@@ -925,6 +948,7 @@ public class EnemyAI : MonoBehaviour
             platformDropCooldownTimer = 0.5f;
             dashCooldownTimer = Mathf.Max(dashCooldownTimer, 0.35f);
             grounded = false;
+            ungroundedTimer = airborneAnimGrace;
             var v = rb.linearVelocity;
             v.y = -2.5f;
             rb.linearVelocity = v;
@@ -948,6 +972,7 @@ public class EnemyAI : MonoBehaviour
         dashCooldownTimer = dashCooldown;
         airAttackTriggered = false;
         grounded = false;
+        ungroundedTimer = airborneAnimGrace;
         rb.linearVelocity = new Vector2(dashDir * dashSpeed, jumpVelocity);
     }
 

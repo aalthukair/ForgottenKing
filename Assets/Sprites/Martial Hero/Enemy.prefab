@@ -438,9 +438,10 @@ MonoBehaviour:
   entryReachDistance: 1.25
   currentQueuedTarget: {fileID: 0}
   assignedPlatformEntryTarget: {fileID: 0}
+  activeEntryWaypoints: []
   assignedSlot: 0
   assignedTargetTransform: {fileID: 0}
-  aggroRange: 24
+  aggroRange: 100
   farRange: 7.5
   meleeRange: 2.6
   meleeHoldDist: 2.1
@@ -469,6 +470,7 @@ MonoBehaviour:
   groundCheckDist: 0.12
   groundCastLift: 0.1
   minGroundNormalY: 0.5
+  airborneAnimGrace: 0.08
   minJumpElevation: 1.2
   maxJumpElevation: 30
   minDropElevation: 1.5
@@ -541,7 +543,7 @@ MonoBehaviour:
   version: 5
   radius: 0.5
   height: 2
-  canMove: 1
+  canMove: 0
   maxSpeed: 3
   gravity: {x: NaN, y: NaN, z: NaN}
   groundMask:
