@@ -26,13 +26,20 @@ public class EnemyFlankCoordinator : MonoBehaviour
     }
 
     static EnemyFlankCoordinator instance;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticState()
+    {
+        instance = null;
+    }
+
     public static EnemyFlankCoordinator Instance
     {
         get
         {
             if (instance == null && Application.isPlaying)
             {
-                var existing = Object.FindFirstObjectByType<EnemyFlankCoordinator>();
+                var existing = Object.FindAnyObjectByType<EnemyFlankCoordinator>();
                 if (existing != null)
                 {
                     instance = existing;
@@ -55,6 +62,9 @@ public class EnemyFlankCoordinator : MonoBehaviour
     [Tooltip("If two enemies' paths overlap by more than this percentage, it is considered the same path and one will reroute.")]
     [Range(0f, 100f)]
     public float samePathThresholdPercent = 90f;
+    [Tooltip("Platforms with horizontal width >= this value are treated as long platforms. When the player is on a long platform, detouring enemies only visit other platforms that have a path leading to the long platform.")]
+    [Range(1f, 50f)]
+    public float longPlatformSizeThreshold = 12f;
 
     [Header("Wall Awareness")]
     [Tooltip("Minimum horizontal clearance from the player required to assign an enemy to that side.")]
@@ -70,6 +80,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly Dictionary<EnemyAI, PlatformEntries> assignedEnemyPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
     readonly Dictionary<EnemyAI, int> assignedPlatformEntryIndices = new Dictionary<EnemyAI, int>();
     readonly Dictionary<EnemyAI, Transform> assignedPlatformEntries = new Dictionary<EnemyAI, Transform>();
+    readonly Dictionary<EnemyAI, PlatformEntries> assignedDetourPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
+    readonly Dictionary<EnemyAI, HashSet<PlatformEntries>> visitedDetourPlatforms = new Dictionary<EnemyAI, HashSet<PlatformEntries>>();
     readonly Dictionary<EnemyAI, List<GraphNode>> activeEnemyPaths = new Dictionary<EnemyAI, List<GraphNode>>();
 
     readonly List<EnemyAI> leftList = new List<EnemyAI>();
@@ -99,7 +111,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (instance != null && instance != this)
         {
-            Destroy(gameObject);
+            Destroy(this);
             return;
         }
         instance = this;
@@ -146,6 +158,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
         assignedEnemyPlatforms.Remove(ai);
         assignedPlatformEntryIndices.Remove(ai);
         assignedPlatformEntries.Remove(ai);
+        assignedDetourPlatforms.Remove(ai);
+        visitedDetourPlatforms.Remove(ai);
         if (registered.Remove(ai))
         {
             assignments.Remove(ai);
@@ -170,6 +184,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 assignedEnemyPlatforms.Remove(ai);
                 assignedPlatformEntryIndices.Remove(ai);
                 assignedPlatformEntries.Remove(ai);
+                assignedDetourPlatforms.Remove(ai);
+                visitedDetourPlatforms.Remove(ai);
                 assignments.Remove(ai);
             }
         }
@@ -283,10 +299,50 @@ public class EnemyFlankCoordinator : MonoBehaviour
             {
                 cachedPlayerGroundCollider = detectedCol;
                 cachedPlayerPlatformEntries = newPe;
-                // Player changed platforms: clear stale platform entries from all enemies' queues and reassign for the player's current platform
+                // Player changed platforms: cancel any active/visited detour platforms and reassign for the player's current platform
+                ClearAllDetours();
                 RefreshPlatformEntryAssignments(true);
             }
         }
+    }
+
+    void ClearAllDetours()
+    {
+        assignedDetourPlatforms.Clear();
+        visitedDetourPlatforms.Clear();
+        for (int i = 0; i < registered.Count; i++)
+        {
+            EnemyAI ai = registered[i];
+            if (ai != null && ai.IsFollowingDetourPlatform)
+            {
+                ai.ClearDetourPlatform();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns true if the player's current platform has horizontal width >= <see cref="longPlatformSizeThreshold"/>.
+    /// </summary>
+    public bool IsPlayerOnLongPlatform(out PlatformEntries playerPlatform, out float platformWidth)
+    {
+        playerPlatform = cachedPlayerPlatformEntries != null
+            ? cachedPlayerPlatformEntries
+            : PlatformEntries.FromCollider(cachedPlayerGroundCollider);
+
+        if (playerPlatform != null)
+        {
+            platformWidth = playerPlatform.PlatformWidth;
+        }
+        else if (cachedPlayerGroundCollider != null)
+        {
+            platformWidth = cachedPlayerGroundCollider.bounds.size.x;
+        }
+        else
+        {
+            platformWidth = 0f;
+        }
+
+        return platformWidth >= longPlatformSizeThreshold;
     }
 
     public Collider PlayerGroundCollider => cachedPlayerGroundCollider;
@@ -386,6 +442,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 assignedEnemyPlatforms.Remove(ai);
                 assignedPlatformEntryIndices.Remove(ai);
                 assignedPlatformEntries.Remove(ai);
+                assignedDetourPlatforms.Remove(ai);
+                visitedDetourPlatforms.Remove(ai);
                 continue;
             }
 
@@ -490,6 +548,16 @@ public class EnemyFlankCoordinator : MonoBehaviour
         {
             EnemyAI ai = registered[i];
             if (ai == null || !ai.IsActiveForCoordination) continue;
+
+            // Preserve active detour platform assignment until the enemy reaches/completes it
+            if (!forceReshuffleAll &&
+                ai.IsFollowingDetourPlatform &&
+                assignedDetourPlatforms.TryGetValue(ai, out PlatformEntries activeDetour) &&
+                activeDetour != null &&
+                ai.CurrentAssignedPlatform == activeDetour)
+            {
+                continue;
+            }
 
             PlatformEntries desiredPlatform = SelectDesiredPlatformForEnemy(ai);
             assignedEnemyPlatforms.TryGetValue(ai, out PlatformEntries prevPlatform);
@@ -645,10 +713,17 @@ public class EnemyFlankCoordinator : MonoBehaviour
     /// <summary>
     /// Evaluates whether the newly calculated path for <paramref name="requester"/> overlaps
     /// by more than the similarity threshold percentage (e.g. > 90%) with any other living enemy's active path.
-    /// If it does, outputs the overlapping nodes so the enemy can penalize them and take a different path.
+    /// If it does, outputs the overlapping nodes and indicates whether <paramref name="requester"/> should yield
+    /// and detour to another platform (the closer/lead enemy stays on the direct path).
     /// </summary>
     public bool TryCheckAndRegisterPath(EnemyAI requester, List<GraphNode> candidateNodes, float thresholdPercent, HashSet<GraphNode> overlappingNodesOut)
     {
+        return TryCheckAndRegisterPath(requester, candidateNodes, thresholdPercent, overlappingNodesOut, out _);
+    }
+
+    public bool TryCheckAndRegisterPath(EnemyAI requester, List<GraphNode> candidateNodes, float thresholdPercent, HashSet<GraphNode> overlappingNodesOut, out bool shouldDetour)
+    {
+        shouldDetour = false;
         if (requester == null || candidateNodes == null || candidateNodes.Count == 0)
             return false;
 
@@ -663,6 +738,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 if (candidateNodes[i] != null)
                     sharedNodeBuffer.Add(candidateNodes[i]);
             }
+
+            Vector3 playerPos = cachedPlayer != null ? cachedPlayer.position : Vector3.zero;
+            float requesterDistSq = cachedPlayer != null
+                ? (requester.transform.position - playerPos).sqrMagnitude
+                : 0f;
 
             foreach (var kvp in activeEnemyPaths)
             {
@@ -686,6 +766,20 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 if (similarityPercent > effectiveThreshold)
                 {
                     foundSamePath = true;
+
+                    if (!other.IsFollowingDetourPlatform)
+                    {
+                        float otherDistSq = cachedPlayer != null
+                            ? (other.transform.position - playerPos).sqrMagnitude
+                            : 0f;
+                        bool otherIsLead = otherDistSq < requesterDistSq - 0.01f ||
+                                           (Mathf.Abs(otherDistSq - requesterDistSq) <= 0.01f && registered.IndexOf(other) < registered.IndexOf(requester));
+                        if (otherIsLead)
+                        {
+                            shouldDetour = true;
+                        }
+                    }
+
                     if (overlappingNodesOut != null)
                     {
                         int startIdx = otherNodes.Count > 2 ? 1 : 0;
@@ -714,6 +808,127 @@ public class EnemyFlankCoordinator : MonoBehaviour
         storedList.AddRange(candidateNodes);
 
         return foundSamePath;
+    }
+
+    /// <summary>
+    /// Assigns a flanking detour platform to <paramref name="requester"/> when it is following the same path as another enemy:
+    /// - Small player platform (width &lt; <see cref="longPlatformSizeThreshold"/>): picks the nearest other unvisited platform.
+    /// - Long player platform (width &gt;= <see cref="longPlatformSizeThreshold"/>): picks the nearest other unvisited platform
+    ///   that has a valid path leading to the player's long platform in the bidirectional platform graph.
+    /// </summary>
+    public bool TryAssignSamePathDetour(EnemyAI requester)
+    {
+        if (requester == null || !requester.IsActiveForCoordination || requester.IsFollowingDetourPlatform)
+            return false;
+        if (!EnsurePlayerReferences()) return false;
+
+        PlatformEntries.EnsureRegistryPopulated(false);
+        if (PlatformEntries.ActivePlatformEntries.Count == 0)
+            return false;
+
+        bool isLongPlatform = IsPlayerOnLongPlatform(out PlatformEntries playerPlatform, out _);
+        Collider enemyCol = requester.CurrentGroundCollider != null ? requester.CurrentGroundCollider : requester.LastGroundCollider;
+        PlatformEntries enemyCurrentPlatform = PlatformEntries.FromCollider(enemyCol);
+
+        // On a short platform, never send an enemy that is ALREADY on the player's platform off to detour and come back
+        if (!isLongPlatform && !IsEnemyOnDifferentPlatform(requester))
+            return false;
+
+        visitedDetourPlatforms.TryGetValue(requester, out HashSet<PlatformEntries> visited);
+
+        PlatformEntries bestPlatform = null;
+        int bestEntryIdx = -1;
+        float bestScore = float.MaxValue;
+
+        for (int i = 0; i < PlatformEntries.ActivePlatformEntries.Count; i++)
+        {
+            PlatformEntries candidate = PlatformEntries.ActivePlatformEntries[i];
+            if (candidate == null || candidate.entries == null || candidate.entries.Count == 0)
+                continue;
+            if (candidate == playerPlatform || candidate == enemyCurrentPlatform)
+                continue;
+            if (visited != null && visited.Contains(candidate))
+                continue;
+
+            // Long platform condition: detour platform must have a path to the player's long platform
+            if (isLongPlatform)
+            {
+                if (playerPlatform == null || !candidate.HasPathTo(playerPlatform))
+                    continue;
+            }
+
+            // Never pick a detour platform whose only path from the enemy's current platform passes through playerPlatform as an intermediate stop
+            if (enemyCurrentPlatform != null &&
+                playerPlatform != null &&
+                enemyCurrentPlatform != playerPlatform &&
+                enemyCurrentPlatform.HasPathTo(candidate) &&
+                !enemyCurrentPlatform.HasPathTo(candidate, playerPlatform))
+            {
+                continue;
+            }
+
+            int entryIdx = candidate.GetClosestEntryIndex(requester.transform.position, out float dist);
+            if (entryIdx < 0) continue;
+
+            int othersDetouringHere = CountEnemiesDetouringTo(candidate, requester);
+            float score = dist + othersDetouringHere * 12f;
+
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestPlatform = candidate;
+                bestEntryIdx = entryIdx;
+            }
+        }
+
+        if (bestPlatform == null || bestEntryIdx < 0)
+            return false;
+
+        assignedDetourPlatforms[requester] = bestPlatform;
+        assignedEnemyPlatforms[requester] = bestPlatform;
+        assignedPlatformEntryIndices[requester] = bestEntryIdx;
+        assignedPlatformEntries[requester] = bestPlatform.entries[bestEntryIdx];
+        requester.SetAssignedDetourPlatform(bestPlatform, bestEntryIdx, playerPlatform);
+        return true;
+    }
+
+    int CountEnemiesDetouringTo(PlatformEntries platform, EnemyAI exclude)
+    {
+        int count = 0;
+        foreach (var kvp in assignedDetourPlatforms)
+        {
+            if (kvp.Key != null && kvp.Key != exclude && kvp.Key.IsActiveForCoordination && kvp.Value == platform)
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Called by <see cref="EnemyAI"/> once it reaches or lands on its assigned detour platform,
+    /// marking it visited and immediately routing the enemy from the detour platform toward the player's platform.
+    /// </summary>
+    public void OnEnemyCompletedDetourPlatform(EnemyAI ai, PlatformEntries detourPlatform)
+    {
+        if (ai == null) return;
+
+        if (detourPlatform != null)
+        {
+            if (!visitedDetourPlatforms.TryGetValue(ai, out HashSet<PlatformEntries> visited) || visited == null)
+            {
+                visited = new HashSet<PlatformEntries>();
+                visitedDetourPlatforms[ai] = visited;
+            }
+            visited.Add(detourPlatform);
+        }
+
+        assignedDetourPlatforms.Remove(ai);
+        assignedEnemyPlatforms.Remove(ai);
+        assignedPlatformEntryIndices.Remove(ai);
+        assignedPlatformEntries.Remove(ai);
+
+        RefreshPlatformEntryAssignments(false);
     }
 
     /// <summary>

@@ -187,6 +187,9 @@ public class EnemyAI : MonoBehaviour
     int currentRerouteRetries;
     bool isReroutingDuplicatePath;
     bool pendingDuplicatePathReroute;
+    bool isFollowingDetourPlatform;
+    PlatformEntries detourAvoidPlatform;
+    bool pendingSamePathDetour;
 
     bool grounded = true;
     public bool IsGrounded => grounded;
@@ -194,6 +197,7 @@ public class EnemyAI : MonoBehaviour
     public Collider LastGroundCollider => lastGroundCollider;
     public PlatformEntries CurrentAssignedPlatform => currentAssignedPlatform;
     public int CurrentAssignedEntryIndex => currentAssignedEntryIndex;
+    public bool IsFollowingDetourPlatform => isFollowingDetourPlatform;
     public float FeetY => box != null ? box.bounds.min.y : transform.position.y;
     public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
     public bool IsAttackingOrStunned => enemy != null && (enemy.IsAttacking || enemy.IsStunned);
@@ -312,9 +316,15 @@ public class EnemyAI : MonoBehaviour
             this,
             p.path,
             samePathThresholdPercent,
-            overlappingNodesBuffer);
+            overlappingNodesBuffer,
+            out bool shouldDetour);
 
-        if (isSamePath && overlappingNodesBuffer.Count > 0 && currentRerouteRetries < maxAlternatePathRetries)
+        if (isSamePath && shouldDetour && !isFollowingDetourPlatform)
+        {
+            // Defer detour assignment to Update() so we never replace seeker.path mid-callback
+            pendingSamePathDetour = true;
+        }
+        else if (isSamePath && overlappingNodesBuffer.Count > 0 && currentRerouteRetries < maxAlternatePathRetries)
         {
             currentRerouteRetries++;
             traversalPenaltyProvider.AddPenalties(overlappingNodesBuffer, sharedPathNodePenalty * (uint)currentRerouteRetries);
@@ -352,6 +362,7 @@ public class EnemyAI : MonoBehaviour
     /// </summary>
     public void SetAssignedPlatformEntry(PlatformEntries platform, int entryIndex)
     {
+        isFollowingDetourPlatform = false;
         if (platform == null || entryIndex < 0)
         {
             ClearAssignedEntryPath();
@@ -368,6 +379,42 @@ public class EnemyAI : MonoBehaviour
         platform.ResolveEntryPath(entryIndex, transform.position, enemyCurrentPlatform, assignedEntryPath);
 
         SyncActiveEntryTargetFromPath();
+        RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    /// <summary>
+    /// Assigns a flanking detour platform at Priority 0 (visited before approaching the player's platform),
+    /// ensuring <paramref name="avoidIntermediatePlatform"/> (the player's platform) is never used as an intermediate stop.
+    /// </summary>
+    public void SetAssignedDetourPlatform(PlatformEntries detourPlatform, int entryIndex, PlatformEntries avoidIntermediatePlatform = null)
+    {
+        if (detourPlatform == null || entryIndex < 0)
+        {
+            ClearDetourPlatform();
+            return;
+        }
+
+        isFollowingDetourPlatform = true;
+        detourAvoidPlatform = avoidIntermediatePlatform;
+        currentAssignedPlatform = detourPlatform;
+        currentAssignedEntryIndex = entryIndex;
+        activeEntryStepIndex = 0;
+
+        Collider enemyCol = currentGroundCollider != null ? currentGroundCollider : lastGroundCollider;
+        PlatformEntries enemyCurrentPlatform = PlatformEntries.FromCollider(enemyCol);
+        detourPlatform.ResolveEntryPath(entryIndex, transform.position, enemyCurrentPlatform, assignedEntryPath, detourAvoidPlatform);
+
+        SyncActiveEntryTargetFromPath();
+        RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    /// <summary>
+    /// Cancels any active flanking detour platform assignment.
+    /// </summary>
+    public void ClearDetourPlatform()
+    {
+        if (!isFollowingDetourPlatform) return;
+        ClearAssignedEntryPath();
         RebuildPriorityQueueAndApplyTarget(true);
     }
 
@@ -411,6 +458,8 @@ public class EnemyAI : MonoBehaviour
         assignedPlatformEntryTarget = null;
         currentAssignedPlatform = null;
         currentAssignedEntryIndex = -1;
+        isFollowingDetourPlatform = false;
+        detourAvoidPlatform = null;
     }
 
     void SyncActiveEntryTargetFromPath()
@@ -458,23 +507,34 @@ public class EnemyAI : MonoBehaviour
         bool onDifferentPlatform = coordinator != null && coordinator.IsEnemyOnDifferentPlatform(this);
         PlatformEntries playerCurrentPlatform = coordinator != null ? coordinator.PlayerCurrentPlatformEntries : null;
 
-        // Remove any queued platform entry that is not the platform the player is currently on,
-        // or if the enemy is already on the same platform as the player.
-        if (!onDifferentPlatform || currentAssignedPlatform == null || currentAssignedPlatform != playerCurrentPlatform)
+        bool shouldQueuePlatformEntry;
+
+        if (isFollowingDetourPlatform && currentAssignedPlatform != null)
         {
-            ClearAssignedEntryPath();
+            // Keep the flanking detour platform queued at Priority 0 even if currently on the player's platform
+            SyncActiveEntryTargetFromPath();
+            shouldQueuePlatformEntry = assignedPlatformEntryTarget != null;
         }
         else
         {
-            SyncActiveEntryTargetFromPath();
-        }
+            // Remove any queued platform entry that is not the platform the player is currently on,
+            // or if the enemy is already on the same platform as the player.
+            if (!onDifferentPlatform || currentAssignedPlatform == null || currentAssignedPlatform != playerCurrentPlatform)
+            {
+                ClearAssignedEntryPath();
+            }
+            else
+            {
+                SyncActiveEntryTargetFromPath();
+            }
 
-        bool shouldQueuePlatformEntry =
-            onDifferentPlatform &&
-            assignedPlatformEntryTarget != null &&
-            currentAssignedPlatform != null &&
-            currentAssignedPlatform == playerCurrentPlatform &&
-            !completedPlatformEntries.Contains(currentAssignedPlatform);
+            shouldQueuePlatformEntry =
+                onDifferentPlatform &&
+                assignedPlatformEntryTarget != null &&
+                currentAssignedPlatform != null &&
+                currentAssignedPlatform == playerCurrentPlatform &&
+                !completedPlatformEntries.Contains(currentAssignedPlatform);
+        }
 
         if (shouldQueuePlatformEntry)
         {
@@ -524,20 +584,43 @@ public class EnemyAI : MonoBehaviour
             previousGroundCollider = currentGroundCollider;
             PlatformEntries landedPlatform = PlatformEntries.FromCollider(currentGroundCollider);
 
+            // If we landed directly on our active detour platform, complete the detour and route to the player's platform
+            if (isFollowingDetourPlatform && landedPlatform != null && landedPlatform == currentAssignedPlatform)
+            {
+                PlatformEntries completedDetour = currentAssignedPlatform;
+                ClearAssignedEntryPath();
+                completedPlatformEntries.Clear();
+                EnemyFlankCoordinator.Instance?.OnEnemyCompletedDetourPlatform(this, completedDetour);
+            }
+            // If we are on a short player platform during a detour, don't leave it to detour and come back — engage immediately
+            else if (isFollowingDetourPlatform &&
+                     EnemyFlankCoordinator.Instance != null &&
+                     !EnemyFlankCoordinator.Instance.IsPlayerOnLongPlatform(out PlatformEntries shortPlayerPlat, out _) &&
+                     landedPlatform != null && landedPlatform == shortPlayerPlat)
+            {
+                ClearDetourPlatform();
+                completedPlatformEntries.Clear();
+                EnemyFlankCoordinator.Instance.NotifyEnemyPlatformStateChanged(this);
+            }
             // If we landed on an intermediate linked platform along our current path (or any alternative linked branch),
             // re-resolve from here so earlier climb sub-entries are skipped without losing our assigned destination entry.
-            if (landedPlatform != null &&
+            else if (landedPlatform != null &&
                 currentAssignedPlatform != null &&
                 landedPlatform != currentAssignedPlatform &&
                 currentAssignedEntryIndex >= 0 &&
                 (IsPlatformInRemainingPath(landedPlatform) ||
                  currentAssignedPlatform.ContainsLinkedPlatformInEntry(currentAssignedEntryIndex, landedPlatform)))
             {
-                currentAssignedPlatform.ResolveEntryPath(currentAssignedEntryIndex, transform.position, landedPlatform, assignedEntryPath);
+                currentAssignedPlatform.ResolveEntryPath(
+                    currentAssignedEntryIndex,
+                    transform.position,
+                    landedPlatform,
+                    assignedEntryPath,
+                    isFollowingDetourPlatform ? detourAvoidPlatform : null);
                 activeEntryStepIndex = 0;
                 SyncActiveEntryTargetFromPath();
             }
-            else
+            else if (!isFollowingDetourPlatform)
             {
                 // Landing on a new platform resets completed entries for other platforms and notifies the coordinator
                 completedPlatformEntries.Clear();
@@ -573,10 +656,19 @@ public class EnemyAI : MonoBehaviour
                         activeEntryStepIndex++;
                         if (activeEntryStepIndex >= assignedEntryPath.Count)
                         {
-                            // Reached the destination platform's final entry: mark complete and dequeue!
-                            completedPlatformEntries.Add(currentAssignedPlatform);
-                            ClearAssignedEntryPath();
-                            EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+                            if (isFollowingDetourPlatform)
+                            {
+                                PlatformEntries completedDetour = currentAssignedPlatform;
+                                ClearAssignedEntryPath();
+                                EnemyFlankCoordinator.Instance?.OnEnemyCompletedDetourPlatform(this, completedDetour);
+                            }
+                            else
+                            {
+                                // Reached the destination platform's final entry: mark complete and dequeue!
+                                completedPlatformEntries.Add(currentAssignedPlatform);
+                                ClearAssignedEntryPath();
+                                EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+                            }
                         }
                         else
                         {
@@ -627,6 +719,19 @@ public class EnemyAI : MonoBehaviour
 
     void Update()
     {
+        if (pendingSamePathDetour)
+        {
+            pendingSamePathDetour = false;
+            var coordinator = EnemyFlankCoordinator.Instance;
+            bool assignedDetour = coordinator != null && coordinator.TryAssignSamePathDetour(this);
+            if (!assignedDetour && overlappingNodesBuffer.Count > 0 && currentRerouteRetries < maxAlternatePathRetries)
+            {
+                currentRerouteRetries++;
+                traversalPenaltyProvider.AddPenalties(overlappingNodesBuffer, sharedPathNodePenalty * (uint)currentRerouteRetries);
+                pendingDuplicatePathReroute = true;
+            }
+        }
+
         if (pendingDuplicatePathReroute)
         {
             pendingDuplicatePathReroute = false;

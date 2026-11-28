@@ -121,8 +121,8 @@ public class PlatformEntriesEditor : Editor
             if (pe.HasCycle(entryIndex))
             {
                 EditorGUILayout.HelpBox(
-                    "Circular platform link detected in this entry's path. Cycle protection prevents infinite loops at runtime, but you should remove the cycle for predictable routing.",
-                    MessageType.Warning);
+                    "Circular forward platform link detected in this entry's path. Note: links are now bidirectional by default, so you only need to define a link on one side (cycle protection prevents infinite loops at runtime).",
+                    MessageType.Info);
             }
 
             EditorGUILayout.Space(3);
@@ -144,9 +144,11 @@ public class PlatformEntriesEditor : Editor
                 bool isLinked = pe.TryResolveLinkedPlatformEntry(link, refPos, out PlatformEntries resolvedPe, out int resolvedIdx);
                 bool isLocal = link.IsLocalWaypoint(pe);
 
+                string dirGlyph = link.oneDirectional ? "→" : "↔";
+                string oneWayTag = link.oneDirectional ? " (1-Way)" : "";
                 string badge = isLinked
-                    ? $"[Link → {resolvedPe.gameObject.name}: Entry {resolvedIdx}]"
-                    : (isLocal ? "[Local]" : (link.waypoint != null ? "[Waypoint]" : "[Unassigned]"));
+                    ? $"[Link {dirGlyph} {resolvedPe.gameObject.name}: Entry {resolvedIdx}{oneWayTag}]"
+                    : (isLocal ? $"[Local{oneWayTag}]" : (link.waypoint != null ? $"[Waypoint{oneWayTag}]" : "[Unassigned]"));
 
                 int samePrioCount = priorityCounts.TryGetValue(link.priority, out int cnt) ? cnt : 1;
                 string altSuffix = samePrioCount > 1 ? $"  [OR · {samePrioCount} ways]" : "";
@@ -233,6 +235,10 @@ public class PlatformEntriesEditor : Editor
                             link.expandLinkedSubEntries);
                     }
 
+                    bool newOneDirectional = EditorGUILayout.Toggle(
+                        new GUIContent("One-Directional", "Unchecked = bidirectional (default). Check to allow traversal only in the arrow direction (Sub-Entry -> Entry)."),
+                        link.oneDirectional);
+
                     if (EditorGUI.EndChangeCheck() || priorityButtonClicked)
                     {
                         Undo.RecordObject(pe, "Edit Sub-Entry Link");
@@ -240,6 +246,7 @@ public class PlatformEntriesEditor : Editor
                         link.waypoint = newWaypoint;
                         link.linkedPlatform = newLinkedPlatform == pe ? null : newLinkedPlatform;
                         link.expandLinkedSubEntries = newExpand;
+                        link.oneDirectional = newOneDirectional;
                         EditorUtility.SetDirty(pe);
                         SceneView.RepaintAll();
                     }
@@ -347,15 +354,17 @@ public class PlatformEntriesEditor : Editor
                     continue;
 
                 string altTag = totalInPrio > 1 ? $" (Alt {altIdx}/{totalInPrio})" : "";
+                string sceneDirGlyph = link.oneDirectional ? "→" : "↔";
+                string sceneOneWay = link.oneDirectional ? " (1-Way)" : "";
                 if (isLinked)
                 {
                     labelStyle.normal.textColor = new Color(1f, 0.7f, 0.2f, 1f);
-                    Handles.Label(subPos + Vector3.up * 0.5f, $"E{i}.P{link.priority}{altTag} → {linkedPe.gameObject.name}:E{linkedIdx}", labelStyle);
+                    Handles.Label(subPos + Vector3.up * 0.5f, $"E{i}.P{link.priority}{altTag} {sceneDirGlyph} {linkedPe.gameObject.name}:E{linkedIdx}{sceneOneWay}", labelStyle);
                 }
                 else
                 {
                     labelStyle.normal.textColor = new Color(0.25f, 0.9f, 1f, 1f);
-                    Handles.Label(subPos + Vector3.up * 0.42f, $"E{i}.P{link.priority}{altTag} Sub", labelStyle);
+                    Handles.Label(subPos + Vector3.up * 0.42f, $"E{i}.P{link.priority}{altTag} Sub{sceneOneWay}", labelStyle);
                 }
             }
         }

@@ -31,6 +31,9 @@ public class PlatformEntries : MonoBehaviour
         [Tooltip("When referencing another platform's entry, recursively include its sub-entries first.")]
         public bool expandLinkedSubEntries = true;
 
+        [Tooltip("When unchecked (default), this link is bidirectional and can be traversed in both directions. Check to restrict traversal to one direction only (Sub-Entry -> Entry).")]
+        public bool oneDirectional = false;
+
         public bool IsLocalWaypoint(PlatformEntries owner)
         {
             return waypoint != null &&
@@ -125,6 +128,8 @@ public class PlatformEntries : MonoBehaviour
             return platformCollider;
         }
     }
+
+    public float PlatformWidth => GetPlatformWorldBounds().size.x;
 
     void Awake()
     {
@@ -597,13 +602,410 @@ public class PlatformEntries : MonoBehaviour
         return false;
     }
 
+    public struct PlatformGraphEdge
+    {
+        public PlatformEntries targetPlatform;
+        public int targetEntryIndex;
+        public List<Transform> intermediateWaypoints;
+        public PlatformEntries intermediateOwner;
+        public float cost;
+    }
+
+    /// <summary>
+    /// Collects all outgoing cross-platform edges from (this, entryIndex), including:
+    /// 1. Forward edges where another platform's entry links to (this, entryIndex).
+    /// 2. Reverse edges where (this, entryIndex) links to another platform and the link is bidirectional (!oneDirectional).
+    /// </summary>
+    public void CollectOutgoingEdges(int entryIndex, List<PlatformGraphEdge> outEdges)
+    {
+        if (outEdges == null) return;
+        outEdges.Clear();
+
+        if (entries == null || entryIndex < 0 || entryIndex >= entries.Count || entries[entryIndex] == null)
+            return;
+
+        EnsureRegistryPopulated(false);
+        Vector3 fromPos = entries[entryIndex].position;
+
+        // 1. Reverse edges from this entry's own bidirectional SubEntryLinks
+        if (entryConfigs != null && entryIndex < entryConfigs.Count)
+        {
+            var subEntries = entryConfigs[entryIndex]?.subEntries;
+            if (subEntries != null)
+            {
+                for (int i = 0; i < subEntries.Count; i++)
+                {
+                    SubEntryLink link = subEntries[i];
+                    if (link == null || link.oneDirectional) continue;
+
+                    if (TryResolveLinkedPlatformEntry(link, fromPos, out PlatformEntries linkedPe, out int linkedIdx) &&
+                        linkedPe != null && linkedPe != this &&
+                        linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count &&
+                        linkedPe.entries[linkedIdx] != null)
+                    {
+                        if (!TryCollectInterveningLocalWaypoints(this, entryIndex, link.priority, true, true, out List<Transform> intermediates))
+                            continue;
+
+                        float cost = ComputeSegmentCost(fromPos, intermediates, linkedPe.entries[linkedIdx].position);
+                        outEdges.Add(new PlatformGraphEdge
+                        {
+                            targetPlatform = linkedPe,
+                            targetEntryIndex = linkedIdx,
+                            intermediateWaypoints = intermediates,
+                            intermediateOwner = this,
+                            cost = cost
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2. Forward edges where another active platform's entry links to (this, entryIndex)
+        for (int p = 0; p < ActivePlatformEntries.Count; p++)
+        {
+            PlatformEntries other = ActivePlatformEntries[p];
+            if (other == null || other == this || other.entries == null || other.entryConfigs == null)
+                continue;
+
+            int cfgCount = Mathf.Min(other.entries.Count, other.entryConfigs.Count);
+            for (int j = 0; j < cfgCount; j++)
+            {
+                Transform otherEntry = other.entries[j];
+                if (otherEntry == null) continue;
+
+                var otherSubs = other.entryConfigs[j]?.subEntries;
+                if (otherSubs == null || otherSubs.Count == 0) continue;
+
+                Vector3 otherEntryPos = otherEntry.position;
+                for (int s = 0; s < otherSubs.Count; s++)
+                {
+                    SubEntryLink link = otherSubs[s];
+                    if (link == null) continue;
+
+                    if (other.TryResolveLinkedPlatformEntry(link, otherEntryPos, out PlatformEntries resolvedPe, out int resolvedIdx) &&
+                        resolvedPe == this && resolvedIdx == entryIndex)
+                    {
+                        TryCollectInterveningLocalWaypoints(other, j, link.priority, false, false, out List<Transform> intermediates);
+                        float cost = ComputeSegmentCost(fromPos, intermediates, otherEntryPos);
+                        outEdges.Add(new PlatformGraphEdge
+                        {
+                            targetPlatform = other,
+                            targetEntryIndex = j,
+                            intermediateWaypoints = intermediates,
+                            intermediateOwner = other,
+                            cost = cost
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    static bool TryCollectInterveningLocalWaypoints(
+        PlatformEntries owner,
+        int entryIndex,
+        int afterPriority,
+        bool reverseOrder,
+        bool rejectIfOneDirectional,
+        out List<Transform> waypoints)
+    {
+        waypoints = null;
+        if (owner == null || owner.entryConfigs == null || entryIndex < 0 || entryIndex >= owner.entryConfigs.Count)
+            return true;
+        if (owner.entries == null || entryIndex >= owner.entries.Count || owner.entries[entryIndex] == null)
+            return true;
+
+        var subEntries = owner.entryConfigs[entryIndex]?.subEntries;
+        if (subEntries == null || subEntries.Count == 0) return true;
+
+        Vector3 refPos = owner.entries[entryIndex].position;
+        var priorities = new List<int>();
+        for (int i = 0; i < subEntries.Count; i++)
+        {
+            SubEntryLink link = subEntries[i];
+            if (link == null || link.priority <= afterPriority) continue;
+            if (owner.TryResolveLinkedPlatformEntry(link, refPos, out _, out _)) continue;
+            if (link.waypoint == null) continue;
+
+            if (rejectIfOneDirectional && link.oneDirectional)
+                return false;
+
+            if (!priorities.Contains(link.priority))
+                priorities.Add(link.priority);
+        }
+
+        if (priorities.Count == 0) return true;
+
+        priorities.Sort();
+        if (reverseOrder) priorities.Reverse();
+
+        waypoints = new List<Transform>(priorities.Count);
+        for (int p = 0; p < priorities.Count; p++)
+        {
+            int prio = priorities[p];
+            for (int i = 0; i < subEntries.Count; i++)
+            {
+                SubEntryLink link = subEntries[i];
+                if (link == null || link.priority != prio || link.waypoint == null) continue;
+                if (owner.TryResolveLinkedPlatformEntry(link, refPos, out _, out _)) continue;
+                waypoints.Add(link.waypoint);
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    static float ComputeSegmentCost(Vector3 fromPos, List<Transform> intermediates, Vector3 toPos)
+    {
+        float total = 0f;
+        Vector3 cursor = fromPos;
+        if (intermediates != null)
+        {
+            for (int i = 0; i < intermediates.Count; i++)
+            {
+                if (intermediates[i] == null) continue;
+                total += Vector2.Distance(cursor, intermediates[i].position);
+                cursor = intermediates[i].position;
+            }
+        }
+        total += Vector2.Distance(cursor, toPos);
+        return total;
+    }
+
+    /// <summary>
+    /// Returns true if there is a valid path (following forward links and bidirectional reverse links)
+    /// from this platform to <paramref name="targetPlatform"/>, optionally avoiding <paramref name="avoidIntermediatePlatform"/>.
+    /// </summary>
+    public bool HasPathTo(PlatformEntries targetPlatform, PlatformEntries avoidIntermediatePlatform = null)
+    {
+        if (targetPlatform == null) return false;
+        if (targetPlatform == this) return true;
+        if (entries == null || entries.Count == 0) return false;
+
+        EnsureRegistryPopulated(false);
+
+        var visited = new HashSet<(PlatformEntries, int)>();
+        var queue = new Queue<(PlatformEntries, int)>();
+        var edgeBuffer = new List<PlatformGraphEdge>();
+
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] == null) continue;
+            var startNode = (this, i);
+            if (visited.Add(startNode))
+                queue.Enqueue(startNode);
+        }
+
+        while (queue.Count > 0)
+        {
+            var (currPe, currIdx) = queue.Dequeue();
+
+            // Intra-platform hops to other entries on the same platform
+            if (currPe.entries != null)
+            {
+                for (int k = 0; k < currPe.entries.Count; k++)
+                {
+                    if (k == currIdx || currPe.entries[k] == null) continue;
+                    var samePlatNode = (currPe, k);
+                    if (visited.Add(samePlatNode))
+                        queue.Enqueue(samePlatNode);
+                }
+            }
+
+            currPe.CollectOutgoingEdges(currIdx, edgeBuffer);
+            for (int e = 0; e < edgeBuffer.Count; e++)
+            {
+                PlatformGraphEdge edge = edgeBuffer[e];
+                if (edge.targetPlatform == null) continue;
+                if (edge.targetPlatform == targetPlatform) return true;
+                if (avoidIntermediatePlatform != null && edge.targetPlatform == avoidIntermediatePlatform)
+                    continue;
+
+                var nextNode = (edge.targetPlatform, edge.targetEntryIndex);
+                if (visited.Add(nextNode))
+                    queue.Enqueue(nextNode);
+            }
+        }
+
+        return false;
+    }
+
+    bool TryResolveGraphPath(
+        int targetEntryIndex,
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        List<EntryWaypointStep> outSteps,
+        PlatformEntries avoidIntermediatePlatform = null)
+    {
+        if (enemyCurrentPlatform == null || enemyCurrentPlatform == this) return false;
+        if (enemyCurrentPlatform.entries == null || enemyCurrentPlatform.entries.Count == 0) return false;
+        if (entries == null || targetEntryIndex < 0 || targetEntryIndex >= entries.Count || entries[targetEntryIndex] == null)
+            return false;
+
+        EnsureRegistryPopulated(false);
+
+        var goal = (this, targetEntryIndex);
+        var dist = new Dictionary<(PlatformEntries, int), float>();
+        var prev = new Dictionary<(PlatformEntries, int), (PlatformEntries, int)>();
+        var prevEdge = new Dictionary<(PlatformEntries, int), PlatformGraphEdge?>();
+        var open = new List<(PlatformEntries, int)>();
+        var closed = new HashSet<(PlatformEntries, int)>();
+        var edgeBuffer = new List<PlatformGraphEdge>();
+
+        for (int i = 0; i < enemyCurrentPlatform.entries.Count; i++)
+        {
+            Transform e = enemyCurrentPlatform.entries[i];
+            if (e == null) continue;
+            var startNode = (enemyCurrentPlatform, i);
+            float startCost = Vector2.Distance(enemyPos, e.position);
+            dist[startNode] = startCost;
+            open.Add(startNode);
+        }
+
+        bool found = false;
+        while (open.Count > 0)
+        {
+            int bestOpenIdx = 0;
+            float bestDist = dist[open[0]];
+            for (int i = 1; i < open.Count; i++)
+            {
+                float d = dist[open[i]];
+                if (d < bestDist)
+                {
+                    bestDist = d;
+                    bestOpenIdx = i;
+                }
+            }
+
+            var current = open[bestOpenIdx];
+            open.RemoveAt(bestOpenIdx);
+
+            if (!closed.Add(current)) continue;
+            if (current.Equals(goal))
+            {
+                found = true;
+                break;
+            }
+
+            PlatformEntries currPe = current.Item1;
+            int currIdx = current.Item2;
+            Vector3 currPos = currPe.entries[currIdx].position;
+
+            // Intra-platform walking transitions
+            if (currPe.entries != null)
+            {
+                for (int k = 0; k < currPe.entries.Count; k++)
+                {
+                    if (k == currIdx || currPe.entries[k] == null) continue;
+                    var neighbor = (currPe, k);
+                    if (closed.Contains(neighbor)) continue;
+
+                    float alt = bestDist + Vector2.Distance(currPos, currPe.entries[k].position);
+                    if (!dist.TryGetValue(neighbor, out float existing) || alt < existing)
+                    {
+                        dist[neighbor] = alt;
+                        prev[neighbor] = current;
+                        prevEdge[neighbor] = null;
+                        if (!open.Contains(neighbor)) open.Add(neighbor);
+                    }
+                }
+            }
+
+            // Cross-platform transitions (forward + bidirectional reverse)
+            currPe.CollectOutgoingEdges(currIdx, edgeBuffer);
+            for (int e = 0; e < edgeBuffer.Count; e++)
+            {
+                PlatformGraphEdge edge = edgeBuffer[e];
+                if (edge.targetPlatform == null || edge.targetPlatform.entries == null) continue;
+                if (edge.targetEntryIndex < 0 || edge.targetEntryIndex >= edge.targetPlatform.entries.Count) continue;
+                if (edge.targetPlatform.entries[edge.targetEntryIndex] == null) continue;
+
+                // Never traverse through avoidIntermediatePlatform as an intermediate stop
+                if (avoidIntermediatePlatform != null &&
+                    edge.targetPlatform == avoidIntermediatePlatform &&
+                    edge.targetPlatform != this)
+                {
+                    continue;
+                }
+
+                var neighbor = (edge.targetPlatform, edge.targetEntryIndex);
+                if (closed.Contains(neighbor)) continue;
+
+                float alt = bestDist + edge.cost;
+                if (!dist.TryGetValue(neighbor, out float existing) || alt < existing)
+                {
+                    dist[neighbor] = alt;
+                    prev[neighbor] = current;
+                    prevEdge[neighbor] = edge;
+                    if (!open.Contains(neighbor)) open.Add(neighbor);
+                }
+            }
+        }
+
+        if (!found) return false;
+
+        var chain = new List<(PlatformEntries pe, int idx)>();
+        var cursor = goal;
+        chain.Add(cursor);
+        while (prev.TryGetValue(cursor, out var parent))
+        {
+            chain.Add(parent);
+            cursor = parent;
+        }
+        chain.Reverse();
+
+        for (int i = 0; i < chain.Count; i++)
+        {
+            var node = chain[i];
+            if (i > 0 && prevEdge.TryGetValue(node, out PlatformGraphEdge? usedEdge) && usedEdge.HasValue)
+            {
+                var intermediates = usedEdge.Value.intermediateWaypoints;
+                if (intermediates != null)
+                {
+                    for (int w = 0; w < intermediates.Count; w++)
+                    {
+                        Transform wp = intermediates[w];
+                        if (wp != null && !IsDuplicateConsecutiveTarget(outSteps, wp))
+                        {
+                            outSteps.Add(new EntryWaypointStep
+                            {
+                                target = wp,
+                                ownerPlatform = usedEdge.Value.intermediateOwner,
+                                isPlatformMainEntry = false
+                            });
+                        }
+                    }
+                }
+            }
+
+            Transform entryTf = node.pe.entries[node.idx];
+            if (entryTf != null && !IsDuplicateConsecutiveTarget(outSteps, entryTf))
+            {
+                outSteps.Add(new EntryWaypointStep
+                {
+                    target = entryTf,
+                    ownerPlatform = node.pe,
+                    isPlatformMainEntry = true
+                });
+            }
+        }
+
+        return outSteps.Count > 0;
+    }
+
     /// <summary>
     /// Resolves the full ordered approach path (Priority 0 -> Priority 1 -> ... -> Entry_{entryIndex}),
-    /// choosing the closest alternative route whenever multiple sub-entries share the same priority
-    /// (with automatic preference if the enemy is already standing on a linked platform in that branch),
-    /// recursively expanding linked platform entries with cycle protection.
+    /// using the bidirectional platform graph when the enemy is on a known platform and falling back to
+    /// recursive sub-entry expansion otherwise. When <paramref name="avoidIntermediatePlatform"/> is set,
+    /// that platform is excluded from being used as an intermediate stop along the path.
     /// </summary>
-    public void ResolveEntryPath(int entryIndex, Vector3 enemyPos, PlatformEntries enemyCurrentPlatform, List<EntryWaypointStep> outSteps)
+    public void ResolveEntryPath(
+        int entryIndex,
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        List<EntryWaypointStep> outSteps,
+        PlatformEntries avoidIntermediatePlatform = null)
     {
         if (outSteps == null) return;
         outSteps.Clear();
@@ -611,8 +1013,14 @@ public class PlatformEntries : MonoBehaviour
         if (entries == null || entryIndex < 0 || entryIndex >= entries.Count || entries[entryIndex] == null)
             return;
 
+        if (enemyCurrentPlatform != null && enemyCurrentPlatform != this &&
+            TryResolveGraphPath(entryIndex, enemyPos, enemyCurrentPlatform, outSteps, avoidIntermediatePlatform))
+        {
+            return;
+        }
+
         var visited = new HashSet<(PlatformEntries, int)>();
-        ResolveEntryPathRecursive(entryIndex, enemyPos, enemyCurrentPlatform, visited, outSteps);
+        ResolveEntryPathRecursive(entryIndex, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
     }
 
     void ResolveEntryPathRecursive(
@@ -620,7 +1028,8 @@ public class PlatformEntries : MonoBehaviour
         Vector3 enemyPos,
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
-        List<EntryWaypointStep> outSteps)
+        List<EntryWaypointStep> outSteps,
+        PlatformEntries avoidIntermediatePlatform = null)
     {
         if (entries == null || entryIndex < 0 || entryIndex >= entries.Count) return;
         Transform mainEntry = entries[entryIndex];
@@ -646,6 +1055,12 @@ public class PlatformEntries : MonoBehaviour
                     {
                         SubEntryLink link = subEntries[i];
                         if (link == null || link.priority != prio) continue;
+                        if (avoidIntermediatePlatform != null &&
+                            TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out _) &&
+                            linkedPe == avoidIntermediatePlatform)
+                        {
+                            continue;
+                        }
                         if (IsSubEntryValid(link, mainEntry.position))
                             groupLinks.Add(link);
                     }
@@ -654,7 +1069,7 @@ public class PlatformEntries : MonoBehaviour
 
                     if (groupLinks.Count == 1)
                     {
-                        ResolveSingleSubEntryLink(groupLinks[0], mainEntry.position, enemyPos, enemyCurrentPlatform, visited, outSteps);
+                        ResolveSingleSubEntryLink(groupLinks[0], mainEntry.position, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
                     }
                     else
                     {
@@ -662,7 +1077,7 @@ public class PlatformEntries : MonoBehaviour
                             ? outSteps[outSteps.Count - 1].target.position
                             : enemyPos;
 
-                        ResolveBestAlternativeInGroup(groupLinks, mainEntry.position, fromPos, enemyPos, enemyCurrentPlatform, visited, outSteps);
+                        ResolveBestAlternativeInGroup(groupLinks, mainEntry.position, fromPos, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
                     }
                 }
             }
@@ -712,15 +1127,19 @@ public class PlatformEntries : MonoBehaviour
         Vector3 enemyPos,
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
-        List<EntryWaypointStep> outSteps)
+        List<EntryWaypointStep> outSteps,
+        PlatformEntries avoidIntermediatePlatform = null)
     {
         if (link == null) return;
 
         if (TryResolveLinkedPlatformEntry(link, mainEntryPos, out PlatformEntries linkedPe, out int linkedIdx))
         {
+            if (avoidIntermediatePlatform != null && linkedPe == avoidIntermediatePlatform)
+                return;
+
             if (link.expandLinkedSubEntries && linkedPe != enemyCurrentPlatform)
             {
-                linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps);
+                linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps, avoidIntermediatePlatform);
             }
             else if (linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
             {
@@ -754,7 +1173,8 @@ public class PlatformEntries : MonoBehaviour
         Vector3 enemyPos,
         PlatformEntries enemyCurrentPlatform,
         HashSet<(PlatformEntries, int)> visited,
-        List<EntryWaypointStep> outSteps)
+        List<EntryWaypointStep> outSteps,
+        PlatformEntries avoidIntermediatePlatform = null)
     {
         List<EntryWaypointStep> bestSteps = null;
         HashSet<(PlatformEntries, int)> bestVisited = null;
@@ -767,7 +1187,7 @@ public class PlatformEntries : MonoBehaviour
             var candidateVisited = new HashSet<(PlatformEntries, int)>(visited);
             var candidateSteps = new List<EntryWaypointStep>();
 
-            ResolveSingleSubEntryLink(candidate, mainEntryPos, enemyPos, enemyCurrentPlatform, candidateVisited, candidateSteps);
+            ResolveSingleSubEntryLink(candidate, mainEntryPos, enemyPos, enemyCurrentPlatform, candidateVisited, candidateSteps, avoidIntermediatePlatform);
             if (candidateSteps.Count == 0) continue;
 
             int tier = 2;
@@ -842,7 +1262,9 @@ public class PlatformEntries : MonoBehaviour
     {
         if (targetPlatform == null) return false;
         var visited = new HashSet<(PlatformEntries, int)>();
-        return ContainsLinkedPlatformRecursive(entryIndex, targetPlatform, visited);
+        if (ContainsLinkedPlatformRecursive(entryIndex, targetPlatform, visited))
+            return true;
+        return targetPlatform.HasPathTo(this);
     }
 
     bool ContainsLinkedPlatformRecursive(int entryIndex, PlatformEntries targetPlatform, HashSet<(PlatformEntries, int)> visited)
@@ -956,8 +1378,8 @@ public class PlatformEntries : MonoBehaviour
             if (subEntries == null || subEntries.Count == 0) continue;
 
             List<int> distinctPriorities = CollectDistinctPriorities(subEntries);
-            var prevGroupNodes = new List<(Vector3 pos, bool isLinked)>();
-            var currGroupNodes = new List<(Vector3 pos, bool isLinked)>();
+            var prevGroupNodes = new List<(Vector3 pos, bool isLinked, bool oneDirectional)>();
+            var currGroupNodes = new List<(Vector3 pos, bool isLinked, bool oneDirectional)>();
 
             for (int pIdx = 0; pIdx < distinctPriorities.Count; pIdx++)
             {
@@ -997,7 +1419,7 @@ public class PlatformEntries : MonoBehaviour
                         Gizmos.DrawSphere(subPos, 0.14f);
                     }
 
-                    currGroupNodes.Add((subPos, isLinked));
+                    currGroupNodes.Add((subPos, isLinked, link.oneDirectional));
                 }
 
                 if (currGroupNodes.Count == 0) continue;
@@ -1011,7 +1433,11 @@ public class PlatformEntries : MonoBehaviour
                             Color segColor = (prevGroupNodes[a].isLinked || currGroupNodes[b].isLinked)
                                 ? new Color(1f, 0.62f, 0.12f, 0.9f)
                                 : new Color(0.15f, 0.85f, 1f, 0.9f);
-                            DrawGizmoArrow(prevGroupNodes[a].pos, currGroupNodes[b].pos, segColor);
+                            bool isOneWay = prevGroupNodes[a].oneDirectional || currGroupNodes[b].oneDirectional;
+                            if (isOneWay)
+                                DrawGizmoArrow(prevGroupNodes[a].pos, currGroupNodes[b].pos, segColor);
+                            else
+                                DrawGizmoBidirectionalArrow(prevGroupNodes[a].pos, currGroupNodes[b].pos, segColor);
                         }
                     }
                 }
@@ -1027,7 +1453,10 @@ public class PlatformEntries : MonoBehaviour
                     Color finalColor = prevGroupNodes[a].isLinked
                         ? new Color(1f, 0.62f, 0.12f, 0.95f)
                         : new Color(0.15f, 1f, 0.65f, 0.95f);
-                    DrawGizmoArrow(prevGroupNodes[a].pos, e.position, finalColor);
+                    if (prevGroupNodes[a].oneDirectional)
+                        DrawGizmoArrow(prevGroupNodes[a].pos, e.position, finalColor);
+                    else
+                        DrawGizmoBidirectionalArrow(prevGroupNodes[a].pos, e.position, finalColor);
                 }
             }
         }
@@ -1050,5 +1479,28 @@ public class PlatformEntries : MonoBehaviour
         Vector3 tip = Vector3.Lerp(from, to, 0.6f);
         Gizmos.DrawLine(tip, tip - fwd * headLen + perp * (headLen * 0.55f));
         Gizmos.DrawLine(tip, tip - fwd * headLen - perp * (headLen * 0.55f));
+    }
+
+    static void DrawGizmoBidirectionalArrow(Vector3 from, Vector3 to, Color color)
+    {
+        Gizmos.color = color;
+        Gizmos.DrawLine(from, to);
+
+        Vector3 dir = to - from;
+        float len = dir.magnitude;
+        if (len < 0.05f) return;
+
+        Vector3 fwd = dir / len;
+        Vector3 perp = new Vector3(-fwd.y, fwd.x, 0f);
+        if (perp.sqrMagnitude < 0.001f) perp = Vector3.up;
+
+        float headLen = Mathf.Min(0.28f, len * 0.25f);
+        Vector3 tipFwd = Vector3.Lerp(from, to, 0.68f);
+        Gizmos.DrawLine(tipFwd, tipFwd - fwd * headLen + perp * (headLen * 0.55f));
+        Gizmos.DrawLine(tipFwd, tipFwd - fwd * headLen - perp * (headLen * 0.55f));
+
+        Vector3 tipBack = Vector3.Lerp(from, to, 0.32f);
+        Gizmos.DrawLine(tipBack, tipBack + fwd * headLen + perp * (headLen * 0.55f));
+        Gizmos.DrawLine(tipBack, tipBack + fwd * headLen - perp * (headLen * 0.55f));
     }
 }
