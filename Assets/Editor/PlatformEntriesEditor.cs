@@ -43,7 +43,7 @@ public class PlatformEntriesEditor : Editor
         }
 
         EditorGUILayout.Space(8);
-        EditorGUILayout.LabelField("Entries & Approach Paths (Sub_0 → Sub_1 → ... → Entry)", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField("Entries & Approach Paths (Priority 0 → Priority 1 → ... → Entry)", EditorStyles.boldLabel);
 
         if (pe.entries == null || pe.entryConfigs == null || pe.entries.Count != pe.entryCount || pe.entryConfigs.Count != pe.entryCount)
         {
@@ -73,15 +73,37 @@ public class PlatformEntriesEditor : Editor
         if (!entryFoldouts.TryGetValue(entryIndex, out bool expanded))
             expanded = true;
 
+        var priorityCounts = new Dictionary<int, int>();
+        for (int s = 0; s < config.subEntries.Count; s++)
+        {
+            var l = config.subEntries[s];
+            if (l == null) continue;
+            if (priorityCounts.TryGetValue(l.priority, out int c))
+                priorityCounts[l.priority] = c + 1;
+            else
+                priorityCounts[l.priority] = 1;
+        }
+
         using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                string title = $"Entry {entryIndex}  ({config.subEntries.Count} sub-{(config.subEntries.Count == 1 ? "entry" : "entries")})";
+                string stepSuffix = config.subEntries.Count > 1 && priorityCounts.Count < config.subEntries.Count
+                    ? $" · {priorityCounts.Count} priority {(priorityCounts.Count == 1 ? "step" : "steps")}"
+                    : "";
+                string title = $"Entry {entryIndex}  ({config.subEntries.Count} sub-{(config.subEntries.Count == 1 ? "entry" : "entries")}{stepSuffix})";
                 expanded = EditorGUILayout.Foldout(expanded, title, true, EditorStyles.foldoutHeader);
                 entryFoldouts[entryIndex] = expanded;
 
                 GUILayout.FlexibleSpace();
+                if (!pe.IsSubEntriesSortedByPriority(entryIndex) && GUILayout.Button("Sort by Priority", GUILayout.Width(104)))
+                {
+                    Undo.RecordObject(pe, "Sort Sub-Entries by Priority");
+                    pe.SortSubEntriesByPriority(entryIndex);
+                    EditorUtility.SetDirty(pe);
+                    SceneView.RepaintAll();
+                }
+
                 if (entryTransform != null && GUILayout.Button("Select", GUILayout.Width(54)))
                 {
                     Selection.activeTransform = entryTransform;
@@ -126,11 +148,14 @@ public class PlatformEntriesEditor : Editor
                     ? $"[Link → {resolvedPe.gameObject.name}: Entry {resolvedIdx}]"
                     : (isLocal ? "[Local]" : (link.waypoint != null ? "[Waypoint]" : "[Unassigned]"));
 
+                int samePrioCount = priorityCounts.TryGetValue(link.priority, out int cnt) ? cnt : 1;
+                string altSuffix = samePrioCount > 1 ? $"  [OR · {samePrioCount} ways]" : "";
+
                 using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        EditorGUILayout.LabelField($"#{s}  {badge}", EditorStyles.miniBoldLabel);
+                        EditorGUILayout.LabelField($"P{link.priority}  {badge}{altSuffix}", EditorStyles.miniBoldLabel);
 
                         GUI.enabled = s > 0;
                         if (GUILayout.Button("▲", GUILayout.Width(24)))
@@ -165,6 +190,30 @@ public class PlatformEntriesEditor : Editor
                     }
 
                     EditorGUI.BeginChangeCheck();
+                    int newPriority = link.priority;
+                    bool priorityButtonClicked = false;
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        newPriority = Mathf.Max(0, EditorGUILayout.IntField(
+                            new GUIContent("Priority", "Lower priority is visited first. Matching priorities act as alternative routes to the same point."),
+                            link.priority));
+
+                        if (s > 0 && config.subEntries[s - 1] != null)
+                        {
+                            int prevPrio = config.subEntries[s - 1].priority;
+                            using (new EditorGUI.DisabledScope(link.priority == prevPrio))
+                            {
+                                if (GUILayout.Button(
+                                    new GUIContent("= Prev", $"Match previous sub-entry's priority (P{prevPrio}) so both act as alternative routes."),
+                                    GUILayout.Width(52)))
+                                {
+                                    newPriority = prevPrio;
+                                    priorityButtonClicked = true;
+                                }
+                            }
+                        }
+                    }
+
                     Transform newWaypoint = (Transform)EditorGUILayout.ObjectField(
                         new GUIContent("Waypoint / Entry", "Drag a local SubEntry or another platform's Entry_i Transform here."),
                         link.waypoint,
@@ -184,9 +233,10 @@ public class PlatformEntriesEditor : Editor
                             link.expandLinkedSubEntries);
                     }
 
-                    if (EditorGUI.EndChangeCheck())
+                    if (EditorGUI.EndChangeCheck() || priorityButtonClicked)
                     {
                         Undo.RecordObject(pe, "Edit Sub-Entry Link");
+                        link.priority = newPriority;
                         link.waypoint = newWaypoint;
                         link.linkedPlatform = newLinkedPlatform == pe ? null : newLinkedPlatform;
                         link.expandLinkedSubEntries = newExpand;
@@ -271,24 +321,41 @@ public class PlatformEntriesEditor : Editor
             var subEntries = pe.entryConfigs[i]?.subEntries;
             if (subEntries == null) continue;
 
+            var priorityTotals = new Dictionary<int, int>();
+            var prioritySeen = new Dictionary<int, int>();
+            for (int s = 0; s < subEntries.Count; s++)
+            {
+                var l = subEntries[s];
+                if (l == null) continue;
+                if (priorityTotals.TryGetValue(l.priority, out int total))
+                    priorityTotals[l.priority] = total + 1;
+                else
+                    priorityTotals[l.priority] = 1;
+            }
+
             for (int s = 0; s < subEntries.Count; s++)
             {
                 var link = subEntries[s];
                 if (link == null) continue;
 
+                int totalInPrio = priorityTotals.TryGetValue(link.priority, out int t) ? t : 1;
+                int altIdx = prioritySeen.TryGetValue(link.priority, out int seen) ? seen + 1 : 1;
+                prioritySeen[link.priority] = altIdx;
+
                 bool isLinked = pe.TryResolveLinkedPlatformEntry(link, e.position, out PlatformEntries linkedPe, out int linkedIdx);
                 if (!pe.TryGetSubEntryWorldPosition(link, e.position, out Vector3 subPos))
                     continue;
 
+                string altTag = totalInPrio > 1 ? $" (Alt {altIdx}/{totalInPrio})" : "";
                 if (isLinked)
                 {
                     labelStyle.normal.textColor = new Color(1f, 0.7f, 0.2f, 1f);
-                    Handles.Label(subPos + Vector3.up * 0.5f, $"E{i}.#{s} → {linkedPe.gameObject.name}:E{linkedIdx}", labelStyle);
+                    Handles.Label(subPos + Vector3.up * 0.5f, $"E{i}.P{link.priority}{altTag} → {linkedPe.gameObject.name}:E{linkedIdx}", labelStyle);
                 }
                 else
                 {
                     labelStyle.normal.textColor = new Color(0.25f, 0.9f, 1f, 1f);
-                    Handles.Label(subPos + Vector3.up * 0.42f, $"E{i}.Sub {s}", labelStyle);
+                    Handles.Label(subPos + Vector3.up * 0.42f, $"E{i}.P{link.priority}{altTag} Sub", labelStyle);
                 }
             }
         }

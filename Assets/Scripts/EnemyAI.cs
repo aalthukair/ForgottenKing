@@ -149,6 +149,8 @@ public class EnemyAI : MonoBehaviour
     public float airborneAnimGrace = 0.08f;
 
     [Header("Platform Navigation")]
+    [Tooltip("When enabled, this enemy only jumps to travel from one platform to another and never jump-dashes, vaults, or jump-attacks the player.")]
+    public bool onlyJumpBetweenPlatforms = false;
     [Tooltip("Minimum vertical elevation difference to trigger a jump toward an elevated platform or target.")]
     public float minJumpElevation = 1.2f;
     [Tooltip("Maximum vertical elevation difference the enemy can jump to reach a platform.")]
@@ -211,12 +213,29 @@ public class EnemyAI : MonoBehaviour
 
     static readonly int H_Grounded = Animator.StringToHash("Grounded");
     static readonly int H_VelY     = Animator.StringToHash("VelY");
+    static PhysicsMaterial sharedFrictionlessMat;
+    readonly RaycastHit[] groundHits = new RaycastHit[8];
 
     void Awake()
     {
         enemy = GetComponent<Enemy>();
         rb = GetComponent<Rigidbody>();
         box = GetComponent<BoxCollider>();
+        if (box != null)
+        {
+            if (sharedFrictionlessMat == null)
+            {
+                sharedFrictionlessMat = new PhysicsMaterial("EnemyFrictionless")
+                {
+                    dynamicFriction = 0f,
+                    staticFriction = 0f,
+                    bounciness = 0f,
+                    frictionCombine = PhysicsMaterialCombine.Minimum,
+                    bounceCombine = PhysicsMaterialCombine.Minimum
+                };
+            }
+            box.sharedMaterial = sharedFrictionlessMat;
+        }
         anim = GetComponentInChildren<Animator>();
         destSetter = GetComponent<AIDestinationSetter>();
         seeker = GetComponent<Seeker>();
@@ -505,13 +524,14 @@ public class EnemyAI : MonoBehaviour
             previousGroundCollider = currentGroundCollider;
             PlatformEntries landedPlatform = PlatformEntries.FromCollider(currentGroundCollider);
 
-            // If we landed on an intermediate linked platform along our current path, re-resolve from here
-            // so earlier climb sub-entries are skipped without losing our assigned destination entry.
+            // If we landed on an intermediate linked platform along our current path (or any alternative linked branch),
+            // re-resolve from here so earlier climb sub-entries are skipped without losing our assigned destination entry.
             if (landedPlatform != null &&
                 currentAssignedPlatform != null &&
                 landedPlatform != currentAssignedPlatform &&
                 currentAssignedEntryIndex >= 0 &&
-                IsPlatformInRemainingPath(landedPlatform))
+                (IsPlatformInRemainingPath(landedPlatform) ||
+                 currentAssignedPlatform.ContainsLinkedPlatformInEntry(currentAssignedEntryIndex, landedPlatform)))
             {
                 currentAssignedPlatform.ResolveEntryPath(currentAssignedEntryIndex, transform.position, landedPlatform, assignedEntryPath);
                 activeEntryStepIndex = 0;
@@ -718,6 +738,7 @@ public class EnemyAI : MonoBehaviour
                         float flightTime = Mathf.Max(0.35f, (2f * launchVy) / Mathf.Max(gravity, 1f));
                         float vx = Mathf.Clamp(dxToQueued / flightTime, -dashSpeed, dashSpeed);
                         rb.linearVelocity = new Vector2(vx, launchVy);
+                        UpdatePlatformPassThrough();
                     }
                     else
                     {
@@ -742,7 +763,7 @@ public class EnemyAI : MonoBehaviour
 
         if (!grounded)
         {
-            if (mainAttackIsJumpOnPlayer) return;
+            if (mainAttackIsJumpOnPlayer || onlyJumpBetweenPlatforms) return;
 
             float effectiveJumpAttackRange = Mathf.Min(jumpAttackRange, 3.0f);
             if (!playerExecutingTeleport &&
@@ -778,7 +799,12 @@ public class EnemyAI : MonoBehaviour
                 return;
             }
 
-            if (absDxToQueued > farRange && dashCooldownTimer <= 0f && Mathf.Abs(dyToQueued) <= 2.5f)
+            if (NeedsHorizontalPlatformGapJump(activeTargetPos.x, dyToQueued, dirToQueued))
+            {
+                JumpToPlatform(activeTargetPos.x, Mathf.Max(0f, dyToQueued));
+                return;
+            }
+            else if (!onlyJumpBetweenPlatforms && absDxToQueued > farRange && dashCooldownTimer <= 0f && Mathf.Abs(dyToQueued) <= 2.5f)
             {
                 StartJumpDash(dirToQueued);
                 return;
@@ -825,6 +851,7 @@ public class EnemyAI : MonoBehaviour
         }
 
         EnemyFlankCoordinator coordinator = EnemyFlankCoordinator.Instance;
+        bool onDifferentPlatform = coordinator != null && coordinator.IsEnemyOnDifferentPlatform(this);
         int assignedSide = assignedSlot == PlayerTargetSlot.Left ? -1 : 1;
         int slotIndex = 0;
         float targetX = activeTargetPos.x;
@@ -836,9 +863,16 @@ public class EnemyAI : MonoBehaviour
         int currentSide = transform.position.x < target.transform.position.x ? -1 : 1;
 
         // Platform navigation: jump toward elevated platform/target
-        if (dyToQueued > minJumpElevation && dyToQueued <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToPlayer <= flankJumpRange + 5f)
+        bool canJumpToElevatedTarget = !onlyJumpBetweenPlatforms || onDifferentPlatform;
+        if (canJumpToElevatedTarget && dyToQueued > minJumpElevation && dyToQueued <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToPlayer <= flankJumpRange + 5f)
         {
             JumpToPlatform(targetX, dyToQueued);
+            return;
+        }
+
+        if (onlyJumpBetweenPlatforms && onDifferentPlatform && NeedsHorizontalPlatformGapJump(targetX, dyToQueued, dirToPlayer))
+        {
+            JumpToPlatform(targetX, Mathf.Max(0f, dyToQueued));
             return;
         }
 
@@ -851,7 +885,8 @@ public class EnemyAI : MonoBehaviour
 
         if (currentSide != assignedSide)
         {
-            bool canVault = absDxToPlayer <= flankJumpRange &&
+            bool canVault = !onlyJumpBetweenPlatforms &&
+                            absDxToPlayer <= flankJumpRange &&
                             dashCooldownTimer <= 0f &&
                             Mathf.Abs(dyToQueued) <= 2.2f &&
                             (coordinator == null || coordinator.HasSideClearance(target.transform.position, assignedSide, meleeHoldDist + 0.4f));
@@ -860,7 +895,7 @@ public class EnemyAI : MonoBehaviour
             {
                 StartJumpDash(assignedSide);
             }
-            else if (absDxToPlayer > farRange && dashCooldownTimer <= 0f)
+            else if (!onlyJumpBetweenPlatforms && absDxToPlayer > farRange && dashCooldownTimer <= 0f)
             {
                 StartJumpDash(dirToPlayer);
             }
@@ -901,7 +936,7 @@ public class EnemyAI : MonoBehaviour
                 enemy.Attack(0);
             }
         }
-        else if (absDxToPlayer > farRange && dashCooldownTimer <= 0f)
+        else if (!onlyJumpBetweenPlatforms && absDxToPlayer > farRange && dashCooldownTimer <= 0f)
         {
             int dashDir = distToSlot >= 0f ? 1 : -1;
             StartJumpDash(dashDir);
@@ -925,6 +960,20 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
+    bool NeedsHorizontalPlatformGapJump(float targetPosX, float dyToTarget, int moveDir)
+    {
+        if (currentGroundCollider == null || dashCooldownTimer > 0f || moveDir == 0) return false;
+        if (dyToTarget < -minDropElevation || dyToTarget > maxJumpElevation) return false;
+
+        Bounds groundBounds = currentGroundCollider.bounds;
+        float edgeX = moveDir > 0 ? groundBounds.max.x : groundBounds.min.x;
+        bool targetPastEdge = (targetPosX - edgeX) * moveDir > 0.35f;
+        if (!targetPastEdge) return false;
+
+        float distToEdge = (edgeX - transform.position.x) * moveDir;
+        return distToEdge <= 1.1f;
+    }
+
     void JumpToPlatform(float destX, float elevDy)
     {
         dashTimer = dashDuration;
@@ -940,6 +989,7 @@ public class EnemyAI : MonoBehaviour
 
         float reqVx = Mathf.Clamp((destX - transform.position.x) / tApex, -dashSpeed, dashSpeed);
         rb.linearVelocity = new Vector2(reqVx, reqVy);
+        UpdatePlatformPassThrough();
     }
 
     void DropThroughPlatform()
@@ -976,6 +1026,7 @@ public class EnemyAI : MonoBehaviour
         grounded = false;
         ungroundedTimer = airborneAnimGrace;
         rb.linearVelocity = new Vector2(dashDir * dashSpeed, jumpVelocity);
+        UpdatePlatformPassThrough();
     }
 
     void MoveHorizontalToward(float targetVelX)
@@ -1007,22 +1058,33 @@ public class EnemyAI : MonoBehaviour
         Vector3 origin = new Vector3(b.center.x, b.min.y + groundCastLift, b.center.z);
         float dist = groundCastLift + groundCheckDist;
 
-        if (Physics.BoxCast(origin, halfExtents, Vector3.down, out RaycastHit hit, Quaternion.identity, dist, groundMask, QueryTriggerInteraction.Ignore))
+        int hitCount = Physics.BoxCastNonAlloc(origin, halfExtents, Vector3.down, groundHits, Quaternion.identity, dist, groundMask, QueryTriggerInteraction.Ignore);
+        bool foundGround = false;
+        Collider bestCol = null;
+        float bestDist = float.PositiveInfinity;
+
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = groundHits[i];
+            if (hit.collider == null || hit.collider == box) continue;
+            if (Physics.GetIgnoreCollision(box, hit.collider)) continue;
+            if (hit.normal.y < minGroundNormalY) continue;
+            if (hit.distance < bestDist)
+            {
+                bestDist = hit.distance;
+                bestCol = hit.collider;
+                foundGround = true;
+            }
+        }
+
+        if (foundGround && rb.linearVelocity.y <= 0.5f)
         {
             bool wasGrounded = grounded;
-            grounded = hit.normal.y >= minGroundNormalY && rb.linearVelocity.y <= 0.5f;
-            if (grounded)
-            {
-                currentGroundCollider = hit.collider;
-                lastGroundCollider = hit.collider;
-                currentPlatform = hit.collider != null ? hit.collider.GetComponent<OneWayPlatform>() : null;
-                if (!wasGrounded) airAttackTriggered = false;
-            }
-            else
-            {
-                currentGroundCollider = null;
-                currentPlatform = null;
-            }
+            grounded = true;
+            currentGroundCollider = bestCol;
+            lastGroundCollider = bestCol;
+            currentPlatform = bestCol != null ? bestCol.GetComponent<OneWayPlatform>() : null;
+            if (!wasGrounded) airAttackTriggered = false;
         }
         else
         {

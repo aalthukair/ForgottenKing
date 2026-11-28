@@ -2125,6 +2125,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::SpawnController
   enemyPrefabs:
   - {fileID: 3188622148516605112, guid: 67f5b5b2abdd3bc4c9019ecd23a46c49, type: 3}
+  - {fileID: 3188622148516605112, guid: c1000000000000000000000000000010, type: 3}
   spawnOnStart: 1
   firstRoundCount: 4
   enemiesAddedPerRound: 2
@@ -2461,6 +2462,10 @@ PrefabInstance:
       value: leftPlatform
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: subEntryPrioritySchemaVersion
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.size
       value: 1
       objectReference: {fileID: 0}
@@ -2628,6 +2633,10 @@ PrefabInstance:
       value: 3
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: subEntryPrioritySchemaVersion
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.size
       value: 1
       objectReference: {fileID: 0}
@@ -2778,13 +2787,29 @@ PrefabInstance:
       value: rightPlatform
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
-      propertyPath: entryConfigs.Array.data[0].subEntries.Array.size
+      propertyPath: subEntryPrioritySchemaVersion
       value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: entryConfigs.Array.data[0].subEntries.Array.size
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[1].subEntries.Array.size
       value: 1
       objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[0].waypoint
+      value: 
+      objectReference: {fileID: 1771423876}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[1].priority
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[1].waypoint
+      value: 
+      objectReference: {fileID: 1771423877}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[1].subEntries.Array.data[0].waypoint
       value: 
@@ -2792,9 +2817,13 @@ PrefabInstance:
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[0].linkedPlatform
       value: 
-      objectReference: {fileID: 2042180910}
+      objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[0].expandLinkedSubEntries
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
+      propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[1].expandLinkedSubEntries
       value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}

@@ -13,10 +13,15 @@ public class PlatformEntries : MonoBehaviour
     /// <summary>
     /// A single sub-entry step leading into a main platform entry.
     /// Can be either a local child waypoint Transform or a link to another platform's entry / PlatformEntries.
+    /// Sub-entries with the same <see cref="priority"/> act as separate alternative routes to the same point.
     /// </summary>
     [System.Serializable]
     public class SubEntryLink
     {
+        [Tooltip("Traversal step priority. Lower values are visited first. Sub-entries with the same priority act as alternative routes to the same point.")]
+        [Min(0)]
+        public int priority = 0;
+
         [Tooltip("Local waypoint Transform OR another platform's Entry_i Transform.")]
         public Transform waypoint;
 
@@ -103,8 +108,11 @@ public class PlatformEntries : MonoBehaviour
     public List<Transform> entries = new List<Transform>();
 
     [Header("Sub-Entries & Cross-Platform Links")]
-    [Tooltip("Ordered lead-in sub-entries for each Entry_i (traversed Sub_0 -> Sub_1 -> ... -> Entry_i).")]
+    [Tooltip("Lead-in sub-entries for each Entry_i (traversed Priority 0 -> Priority 1 -> ... -> Entry_i; matching priorities act as alternative routes).")]
     public List<PlatformEntryConfig> entryConfigs = new List<PlatformEntryConfig>();
+
+    [SerializeField, HideInInspector]
+    int subEntryPrioritySchemaVersion = 0;
 
     Collider platformCollider;
     bool pendingSync;
@@ -223,6 +231,115 @@ public class PlatformEntries : MonoBehaviour
                 entryConfigs[i].subEntries = new List<SubEntryLink>();
             entryConfigs[i].entryTransform = entries[i];
         }
+
+        MigrateSubEntryPrioritiesIfNeeded();
+    }
+
+    void MigrateSubEntryPrioritiesIfNeeded()
+    {
+        if (entryConfigs != null)
+        {
+            if (subEntryPrioritySchemaVersion < 1)
+            {
+                for (int i = 0; i < entryConfigs.Count; i++)
+                {
+                    var list = entryConfigs[i]?.subEntries;
+                    if (list == null || list.Count <= 1) continue;
+
+                    bool allZero = true;
+                    for (int s = 0; s < list.Count; s++)
+                    {
+                        if (list[s] != null && list[s].priority != 0)
+                        {
+                            allZero = false;
+                            break;
+                        }
+                    }
+
+                    if (allZero)
+                    {
+                        for (int s = 0; s < list.Count; s++)
+                        {
+                            if (list[s] != null)
+                                list[s].priority = s;
+                        }
+                    }
+                }
+            }
+
+            for (int i = 0; i < entryConfigs.Count; i++)
+            {
+                var list = entryConfigs[i]?.subEntries;
+                if (list == null) continue;
+                for (int s = 0; s < list.Count; s++)
+                {
+                    if (list[s] != null && list[s].priority < 0)
+                        list[s].priority = 0;
+                }
+            }
+        }
+
+        subEntryPrioritySchemaVersion = 1;
+    }
+
+    static int GetNextSubEntryPriority(PlatformEntryConfig config)
+    {
+        if (config == null || config.subEntries == null || config.subEntries.Count == 0)
+            return 0;
+
+        int maxPriority = -1;
+        for (int i = 0; i < config.subEntries.Count; i++)
+        {
+            if (config.subEntries[i] != null && config.subEntries[i].priority > maxPriority)
+                maxPriority = config.subEntries[i].priority;
+        }
+        return maxPriority + 1;
+    }
+
+    /// <summary>
+    /// Returns true if the sub-entries for Entry_{entryIndex} are in non-decreasing priority order.
+    /// </summary>
+    public bool IsSubEntriesSortedByPriority(int entryIndex)
+    {
+        if (entryConfigs == null || entryIndex < 0 || entryIndex >= entryConfigs.Count)
+            return true;
+        var list = entryConfigs[entryIndex]?.subEntries;
+        if (list == null || list.Count <= 1) return true;
+
+        int prev = int.MinValue;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i] == null) continue;
+            if (list[i].priority < prev) return false;
+            prev = list[i].priority;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Stably sorts the sub-entries for Entry_{entryIndex} in ascending priority order.
+    /// </summary>
+    public void SortSubEntriesByPriority(int entryIndex)
+    {
+        if (entryConfigs == null || entryIndex < 0 || entryIndex >= entryConfigs.Count)
+            return;
+        var list = entryConfigs[entryIndex]?.subEntries;
+        if (list == null || list.Count <= 1) return;
+
+        for (int i = 1; i < list.Count; i++)
+        {
+            SubEntryLink key = list[i];
+            int keyPrio = key != null ? key.priority : int.MaxValue;
+            int j = i - 1;
+            while (j >= 0)
+            {
+                int prevPrio = list[j] != null ? list[j].priority : int.MaxValue;
+                if (prevPrio <= keyPrio) break;
+                list[j + 1] = list[j];
+                j--;
+            }
+            list[j + 1] = key;
+        }
     }
 
     void PositionEntryAtDefault(Transform entryTransform, int index, int totalCount)
@@ -303,6 +420,7 @@ public class PlatformEntries : MonoBehaviour
 
         config.subEntries.Add(new SubEntryLink
         {
+            priority = GetNextSubEntryPriority(config),
             waypoint = subTransform,
             linkedPlatform = null,
             expandLinkedSubEntries = true
@@ -320,13 +438,15 @@ public class PlatformEntries : MonoBehaviour
         if (entryIndex < 0 || entryIndex >= entryConfigs.Count)
             return null;
 
+        var config = entryConfigs[entryIndex];
         var link = new SubEntryLink
         {
+            priority = GetNextSubEntryPriority(config),
             waypoint = otherEntry,
             linkedPlatform = otherPlatform,
             expandLinkedSubEntries = true
         };
-        entryConfigs[entryIndex].subEntries.Add(link);
+        config.subEntries.Add(link);
         return link;
     }
 
@@ -478,9 +598,10 @@ public class PlatformEntries : MonoBehaviour
     }
 
     /// <summary>
-    /// Resolves the full ordered approach path (Sub_0 -> Sub_1 -> ... -> Entry_{entryIndex}),
-    /// recursively expanding linked platform entries with cycle protection and skipping approach
-    /// sub-entries of any linked platform the enemy is already standing on.
+    /// Resolves the full ordered approach path (Priority 0 -> Priority 1 -> ... -> Entry_{entryIndex}),
+    /// choosing the closest alternative route whenever multiple sub-entries share the same priority
+    /// (with automatic preference if the enemy is already standing on a linked platform in that branch),
+    /// recursively expanding linked platform entries with cycle protection.
     /// </summary>
     public void ResolveEntryPath(int entryIndex, Vector3 enemyPos, PlatformEntries enemyCurrentPlatform, List<EntryWaypointStep> outSteps)
     {
@@ -511,41 +632,37 @@ public class PlatformEntries : MonoBehaviour
         if (this != enemyCurrentPlatform && entryConfigs != null && entryIndex < entryConfigs.Count)
         {
             var subEntries = entryConfigs[entryIndex]?.subEntries;
-            if (subEntries != null)
+            if (subEntries != null && subEntries.Count > 0)
             {
-                for (int i = 0; i < subEntries.Count; i++)
-                {
-                    SubEntryLink link = subEntries[i];
-                    if (link == null) continue;
+                List<int> distinctPriorities = CollectDistinctPriorities(subEntries);
+                var groupLinks = new List<SubEntryLink>();
 
-                    if (TryResolveLinkedPlatformEntry(link, mainEntry.position, out PlatformEntries linkedPe, out int linkedIdx))
+                for (int pIdx = 0; pIdx < distinctPriorities.Count; pIdx++)
+                {
+                    int prio = distinctPriorities[pIdx];
+                    groupLinks.Clear();
+
+                    for (int i = 0; i < subEntries.Count; i++)
                     {
-                        if (link.expandLinkedSubEntries && linkedPe != enemyCurrentPlatform)
-                        {
-                            linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps);
-                        }
-                        else if (linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
-                        {
-                            Transform linkedTarget = linkedPe.entries[linkedIdx];
-                            if (linkedTarget != null && !IsDuplicateConsecutiveTarget(outSteps, linkedTarget))
-                            {
-                                outSteps.Add(new EntryWaypointStep
-                                {
-                                    target = linkedTarget,
-                                    ownerPlatform = linkedPe,
-                                    isPlatformMainEntry = true
-                                });
-                            }
-                        }
+                        SubEntryLink link = subEntries[i];
+                        if (link == null || link.priority != prio) continue;
+                        if (IsSubEntryValid(link, mainEntry.position))
+                            groupLinks.Add(link);
                     }
-                    else if (link.waypoint != null && !IsDuplicateConsecutiveTarget(outSteps, link.waypoint))
+
+                    if (groupLinks.Count == 0) continue;
+
+                    if (groupLinks.Count == 1)
                     {
-                        outSteps.Add(new EntryWaypointStep
-                        {
-                            target = link.waypoint,
-                            ownerPlatform = this,
-                            isPlatformMainEntry = false
-                        });
+                        ResolveSingleSubEntryLink(groupLinks[0], mainEntry.position, enemyPos, enemyCurrentPlatform, visited, outSteps);
+                    }
+                    else
+                    {
+                        Vector3 fromPos = outSteps.Count > 0 && outSteps[outSteps.Count - 1].target != null
+                            ? outSteps[outSteps.Count - 1].target.position
+                            : enemyPos;
+
+                        ResolveBestAlternativeInGroup(groupLinks, mainEntry.position, fromPos, enemyPos, enemyCurrentPlatform, visited, outSteps);
                     }
                 }
             }
@@ -560,6 +677,199 @@ public class PlatformEntries : MonoBehaviour
                 isPlatformMainEntry = true
             });
         }
+    }
+
+    bool IsSubEntryValid(SubEntryLink link, Vector3 referencePos)
+    {
+        if (link == null) return false;
+        if (TryResolveLinkedPlatformEntry(link, referencePos, out PlatformEntries linkedPe, out int linkedIdx))
+        {
+            return linkedPe != null && linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count && linkedPe.entries[linkedIdx] != null;
+        }
+        return link.waypoint != null;
+    }
+
+    static List<int> CollectDistinctPriorities(List<SubEntryLink> subEntries)
+    {
+        var priorities = new List<int>();
+        if (subEntries == null) return priorities;
+
+        for (int i = 0; i < subEntries.Count; i++)
+        {
+            SubEntryLink link = subEntries[i];
+            if (link == null) continue;
+            if (!priorities.Contains(link.priority))
+                priorities.Add(link.priority);
+        }
+
+        priorities.Sort();
+        return priorities;
+    }
+
+    void ResolveSingleSubEntryLink(
+        SubEntryLink link,
+        Vector3 mainEntryPos,
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        HashSet<(PlatformEntries, int)> visited,
+        List<EntryWaypointStep> outSteps)
+    {
+        if (link == null) return;
+
+        if (TryResolveLinkedPlatformEntry(link, mainEntryPos, out PlatformEntries linkedPe, out int linkedIdx))
+        {
+            if (link.expandLinkedSubEntries && linkedPe != enemyCurrentPlatform)
+            {
+                linkedPe.ResolveEntryPathRecursive(linkedIdx, enemyPos, enemyCurrentPlatform, visited, outSteps);
+            }
+            else if (linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
+            {
+                Transform linkedTarget = linkedPe.entries[linkedIdx];
+                if (linkedTarget != null && !IsDuplicateConsecutiveTarget(outSteps, linkedTarget))
+                {
+                    outSteps.Add(new EntryWaypointStep
+                    {
+                        target = linkedTarget,
+                        ownerPlatform = linkedPe,
+                        isPlatformMainEntry = true
+                    });
+                }
+            }
+        }
+        else if (link.waypoint != null && !IsDuplicateConsecutiveTarget(outSteps, link.waypoint))
+        {
+            outSteps.Add(new EntryWaypointStep
+            {
+                target = link.waypoint,
+                ownerPlatform = this,
+                isPlatformMainEntry = false
+            });
+        }
+    }
+
+    void ResolveBestAlternativeInGroup(
+        List<SubEntryLink> groupLinks,
+        Vector3 mainEntryPos,
+        Vector3 fromPos,
+        Vector3 enemyPos,
+        PlatformEntries enemyCurrentPlatform,
+        HashSet<(PlatformEntries, int)> visited,
+        List<EntryWaypointStep> outSteps)
+    {
+        List<EntryWaypointStep> bestSteps = null;
+        HashSet<(PlatformEntries, int)> bestVisited = null;
+        int bestTier = int.MaxValue;
+        float bestDistance = float.MaxValue;
+
+        for (int i = 0; i < groupLinks.Count; i++)
+        {
+            SubEntryLink candidate = groupLinks[i];
+            var candidateVisited = new HashSet<(PlatformEntries, int)>(visited);
+            var candidateSteps = new List<EntryWaypointStep>();
+
+            ResolveSingleSubEntryLink(candidate, mainEntryPos, enemyPos, enemyCurrentPlatform, candidateVisited, candidateSteps);
+            if (candidateSteps.Count == 0) continue;
+
+            int tier = 2;
+            if (enemyCurrentPlatform != null)
+            {
+                if (TryResolveLinkedPlatformEntry(candidate, mainEntryPos, out PlatformEntries linkedPe, out _) &&
+                    linkedPe == enemyCurrentPlatform)
+                {
+                    tier = 0;
+                }
+                else
+                {
+                    for (int s = 0; s < candidateSteps.Count; s++)
+                    {
+                        if (candidateSteps[s].ownerPlatform == enemyCurrentPlatform)
+                        {
+                            tier = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            float totalDistance = ComputePathDistance(fromPos, candidateSteps, mainEntryPos);
+
+            if (tier < bestTier || (tier == bestTier && totalDistance < bestDistance))
+            {
+                bestTier = tier;
+                bestDistance = totalDistance;
+                bestSteps = candidateSteps;
+                bestVisited = candidateVisited;
+            }
+        }
+
+        if (bestSteps != null)
+        {
+            for (int i = 0; i < bestSteps.Count; i++)
+            {
+                if (bestSteps[i].target != null && !IsDuplicateConsecutiveTarget(outSteps, bestSteps[i].target))
+                {
+                    outSteps.Add(bestSteps[i]);
+                }
+            }
+
+            if (bestVisited != null)
+            {
+                visited.UnionWith(bestVisited);
+            }
+        }
+    }
+
+    static float ComputePathDistance(Vector3 fromPos, List<EntryWaypointStep> steps, Vector3 endPos)
+    {
+        float total = 0f;
+        Vector3 cursor = fromPos;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            Transform t = steps[i].target;
+            if (t == null) continue;
+            total += Vector2.Distance(cursor, t.position);
+            cursor = t.position;
+        }
+        total += Vector2.Distance(cursor, endPos);
+        return total;
+    }
+
+    /// <summary>
+    /// Returns true if <paramref name="targetPlatform"/> appears as a linked platform anywhere
+    /// within Entry_{entryIndex}'s sub-entry graph (including same-priority alternative branches).
+    /// </summary>
+    public bool ContainsLinkedPlatformInEntry(int entryIndex, PlatformEntries targetPlatform)
+    {
+        if (targetPlatform == null) return false;
+        var visited = new HashSet<(PlatformEntries, int)>();
+        return ContainsLinkedPlatformRecursive(entryIndex, targetPlatform, visited);
+    }
+
+    bool ContainsLinkedPlatformRecursive(int entryIndex, PlatformEntries targetPlatform, HashSet<(PlatformEntries, int)> visited)
+    {
+        if (entries == null || entryIndex < 0 || entryIndex >= entries.Count || entries[entryIndex] == null)
+            return false;
+
+        if (!visited.Add((this, entryIndex))) return false;
+
+        if (entryConfigs == null || entryIndex >= entryConfigs.Count) return false;
+        var subEntries = entryConfigs[entryIndex]?.subEntries;
+        if (subEntries == null) return false;
+
+        Vector3 refPos = entries[entryIndex].position;
+        for (int i = 0; i < subEntries.Count; i++)
+        {
+            SubEntryLink link = subEntries[i];
+            if (link == null) continue;
+            if (TryResolveLinkedPlatformEntry(link, refPos, out PlatformEntries linkedPe, out int linkedIdx))
+            {
+                if (linkedPe == targetPlatform) return true;
+                if (link.expandLinkedSubEntries && linkedPe.ContainsLinkedPlatformRecursive(linkedIdx, targetPlatform, visited))
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     static bool IsDuplicateConsecutiveTarget(List<EntryWaypointStep> steps, Transform candidate)
@@ -640,65 +950,85 @@ public class PlatformEntries : MonoBehaviour
             Gizmos.DrawSphere(e.position, 0.2f);
             Gizmos.DrawLine(new Vector3(e.position.x, topY, e.position.z), e.position);
 
-            // Sub-entry path gizmos (Sub_0 -> Sub_1 -> ... -> Entry_i)
+            // Sub-entry path gizmos grouped by ascending priority (P0 -> P1 -> ... -> Entry_i)
             if (entryConfigs == null || i >= entryConfigs.Count) continue;
             var subEntries = entryConfigs[i]?.subEntries;
             if (subEntries == null || subEntries.Count == 0) continue;
 
-            Vector3? prevPos = null;
-            bool prevWasLink = false;
+            List<int> distinctPriorities = CollectDistinctPriorities(subEntries);
+            var prevGroupNodes = new List<(Vector3 pos, bool isLinked)>();
+            var currGroupNodes = new List<(Vector3 pos, bool isLinked)>();
 
-            for (int s = 0; s < subEntries.Count; s++)
+            for (int pIdx = 0; pIdx < distinctPriorities.Count; pIdx++)
             {
-                SubEntryLink link = subEntries[s];
-                if (link == null) continue;
+                int prio = distinctPriorities[pIdx];
+                currGroupNodes.Clear();
 
-                bool isLinked = TryResolveLinkedPlatformEntry(link, e.position, out PlatformEntries linkedPe, out int linkedIdx);
-                Vector3 subPos;
-                if (isLinked && linkedPe != null && linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count && linkedPe.entries[linkedIdx] != null)
+                for (int s = 0; s < subEntries.Count; s++)
                 {
-                    subPos = linkedPe.entries[linkedIdx].position;
-                }
-                else if (link.waypoint != null)
-                {
-                    subPos = link.waypoint.position;
-                }
-                else
-                {
-                    continue;
+                    SubEntryLink link = subEntries[s];
+                    if (link == null || link.priority != prio) continue;
+
+                    bool isLinked = TryResolveLinkedPlatformEntry(link, e.position, out PlatformEntries linkedPe, out int linkedIdx);
+                    Vector3 subPos;
+                    if (isLinked && linkedPe != null && linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count && linkedPe.entries[linkedIdx] != null)
+                    {
+                        subPos = linkedPe.entries[linkedIdx].position;
+                    }
+                    else if (link.waypoint != null)
+                    {
+                        subPos = link.waypoint.position;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+
+                    if (isLinked)
+                    {
+                        Gizmos.color = new Color(1f, 0.62f, 0.12f, 0.95f);
+                        Gizmos.DrawWireCube(subPos, Vector3.one * 0.48f);
+                    }
+                    else
+                    {
+                        Gizmos.color = new Color(0.15f, 0.85f, 1f, 0.95f);
+                        Gizmos.DrawWireSphere(subPos, 0.24f);
+                        Gizmos.color = new Color(0.15f, 0.85f, 1f, 0.35f);
+                        Gizmos.DrawSphere(subPos, 0.14f);
+                    }
+
+                    currGroupNodes.Add((subPos, isLinked));
                 }
 
-                if (isLinked)
+                if (currGroupNodes.Count == 0) continue;
+
+                if (prevGroupNodes.Count > 0)
                 {
-                    Gizmos.color = new Color(1f, 0.62f, 0.12f, 0.95f);
-                    Gizmos.DrawWireCube(subPos, Vector3.one * 0.48f);
-                }
-                else
-                {
-                    Gizmos.color = new Color(0.15f, 0.85f, 1f, 0.95f);
-                    Gizmos.DrawWireSphere(subPos, 0.24f);
-                    Gizmos.color = new Color(0.15f, 0.85f, 1f, 0.35f);
-                    Gizmos.DrawSphere(subPos, 0.14f);
+                    for (int a = 0; a < prevGroupNodes.Count; a++)
+                    {
+                        for (int b = 0; b < currGroupNodes.Count; b++)
+                        {
+                            Color segColor = (prevGroupNodes[a].isLinked || currGroupNodes[b].isLinked)
+                                ? new Color(1f, 0.62f, 0.12f, 0.9f)
+                                : new Color(0.15f, 0.85f, 1f, 0.9f);
+                            DrawGizmoArrow(prevGroupNodes[a].pos, currGroupNodes[b].pos, segColor);
+                        }
+                    }
                 }
 
-                if (prevPos.HasValue)
-                {
-                    Color segColor = (prevWasLink || isLinked)
-                        ? new Color(1f, 0.62f, 0.12f, 0.9f)
-                        : new Color(0.15f, 0.85f, 1f, 0.9f);
-                    DrawGizmoArrow(prevPos.Value, subPos, segColor);
-                }
-
-                prevPos = subPos;
-                prevWasLink = isLinked;
+                prevGroupNodes.Clear();
+                prevGroupNodes.AddRange(currGroupNodes);
             }
 
-            if (prevPos.HasValue)
+            if (prevGroupNodes.Count > 0)
             {
-                Color finalColor = prevWasLink
-                    ? new Color(1f, 0.62f, 0.12f, 0.95f)
-                    : new Color(0.15f, 1f, 0.65f, 0.95f);
-                DrawGizmoArrow(prevPos.Value, e.position, finalColor);
+                for (int a = 0; a < prevGroupNodes.Count; a++)
+                {
+                    Color finalColor = prevGroupNodes[a].isLinked
+                        ? new Color(1f, 0.62f, 0.12f, 0.95f)
+                        : new Color(0.15f, 1f, 0.65f, 0.95f);
+                    DrawGizmoArrow(prevGroupNodes[a].pos, e.position, finalColor);
+                }
             }
         }
     }

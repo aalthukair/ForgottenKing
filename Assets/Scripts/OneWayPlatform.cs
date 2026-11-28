@@ -117,12 +117,14 @@ public class OneWayPlatform : MonoBehaviour
         float platformTop = pBounds.max.y;
         bool feetBelowTop = charFeetY < platformTop - 0.1f;
 
-        // Edge-zone pass-through: ignore side/corner collisions in the left/right edge margins regardless of velY
+        // Edge-zone pass-through: ignore side/corner collisions whenever any part of the character
+        // overlaps the left/right edge margins while its feet are below the top surface.
+        // Checking min.x/max.x (not just center.x) prevents wide colliders like Enemy2 from snagging.
         if (allowEdgePass && edgePassWidth > 0f && feetBelowTop)
         {
             float effectiveEdge = Mathf.Min(edgePassWidth, pBounds.extents.x);
-            bool inEdgeZone = cBounds.center.x < pBounds.min.x + effectiveEdge ||
-                              cBounds.center.x > pBounds.max.x - effectiveEdge;
+            bool inEdgeZone = cBounds.min.x < pBounds.min.x + effectiveEdge ||
+                              cBounds.max.x > pBounds.max.x - effectiveEdge;
             if (inEdgeZone)
             {
                 Physics.IgnoreCollision(charCol, col, true);
