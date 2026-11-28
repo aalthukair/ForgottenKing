@@ -634,9 +634,9 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
             if (desiredPlatform != prevPlatform || enemyMissingEntry)
             {
-                anyPlatformGroupChanged = true;
                 if (desiredPlatform == null)
                 {
+                    // Enemy reached the targeted platform: clear only its own assignment without disturbing other enemies' paths
                     assignedEnemyPlatforms.Remove(ai);
                     assignedPlatformEntryIndices.Remove(ai);
                     assignedPlatformEntries.Remove(ai);
@@ -645,6 +645,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 }
                 else
                 {
+                    anyPlatformGroupChanged = true;
                     assignedEnemyPlatforms[ai] = desiredPlatform;
                     if (desiredPlatform != prevPlatform)
                     {
@@ -740,6 +741,30 @@ public class EnemyFlankCoordinator : MonoBehaviour
             for (int i = 0; i < enemyCount; i++) enemyAssignedValidIdx[i] = -1;
 
             int unassignedRemaining = enemyCount;
+
+            // Preserve existing valid main-entry assignments when not force-reassigning so one enemy
+            // reaching the targeted platform never causes other enemies to switch away from their current path.
+            if (!forceReassignAll)
+            {
+                for (int i = 0; i < enemyCount; i++)
+                {
+                    EnemyAI ai = enemiesForPlatform[i];
+                    if (ai.CurrentAssignedPlatform == platform &&
+                        ai.ActiveEntryPath != null &&
+                        ai.ActiveEntryStepIndex < ai.ActiveEntryPath.Count &&
+                        ai.CurrentAssignedEntryIndex >= 0)
+                    {
+                        int existingValidIdx = validEntries.IndexOf(ai.CurrentAssignedEntryIndex);
+                        if (existingValidIdx >= 0)
+                        {
+                            enemyAssignedValidIdx[i] = existingValidIdx;
+                            entryAssignedCounts[existingValidIdx]++;
+                            unassignedRemaining--;
+                        }
+                    }
+                }
+            }
+
             while (unassignedRemaining > 0)
             {
                 int minReachableCount = int.MaxValue;
