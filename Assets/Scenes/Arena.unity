@@ -2715,7 +2715,7 @@ PrefabInstance:
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[1].subEntries.Array.data[1].waypoint
       value: 
-      objectReference: {fileID: 1771423876}
+      objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[1].linkedPlatform
       value: 
@@ -3071,7 +3071,7 @@ PrefabInstance:
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[0].subEntries.Array.data[1].waypoint
       value: 
-      objectReference: {fileID: 1771423877}
+      objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: entryConfigs.Array.data[1].subEntries.Array.data[0].waypoint
       value: 
