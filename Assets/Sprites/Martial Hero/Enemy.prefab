@@ -219,8 +219,8 @@ BoxCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Size: {x: 0.37, y: 0.51, z: 0.1275}
-  m_Center: {x: -0.06, y: 0.035, z: 0}
+  m_Size: {x: 0.25, y: 0.51, z: 0.1275}
+  m_Center: {x: -0.01, y: 0.035, z: 0}
 --- !u!54 &6845927645586834495
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -474,6 +474,7 @@ MonoBehaviour:
   minJumpElevation: 1.2
   maxJumpElevation: 30
   minDropElevation: 1.5
+  allowPlatformEdgePassThrough: 1
 --- !u!114 &1905281481916078634
 MonoBehaviour:
   m_ObjectHideFlags: 0

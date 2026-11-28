@@ -155,6 +155,8 @@ public class EnemyAI : MonoBehaviour
     public float maxJumpElevation = 10.5f;
     [Tooltip("Minimum vertical drop to consider dropping down from an elevated platform.")]
     public float minDropElevation = 1.5f;
+    [Tooltip("Allow this enemy to pass through the left/right edges of OneWayPlatforms when its feet are below the top surface.")]
+    public bool allowPlatformEdgePassThrough = true;
 
     Enemy enemy;
     Rigidbody rb;
@@ -962,7 +964,7 @@ public class EnemyAI : MonoBehaviour
         for (int i = 0; i < OneWayPlatform.ActivePlatforms.Count; i++)
         {
             var p = OneWayPlatform.ActivePlatforms[i];
-            if (p != null) p.UpdatePassThrough(box, vy);
+            if (p != null) p.UpdatePassThrough(box, vy, allowPlatformEdgePassThrough);
         }
     }
 

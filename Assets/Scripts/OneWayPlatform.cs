@@ -11,6 +11,11 @@ public class OneWayPlatform : MonoBehaviour
 {
     public static readonly List<OneWayPlatform> ActivePlatforms = new List<OneWayPlatform>();
 
+    [Header("Edge Pass-Through")]
+    [Tooltip("Width of the left/right edge zone where eligible characters (e.g. enemies) pass through side/corner collisions instead of snagging.")]
+    [Min(0f)]
+    public float edgePassWidth = 0.6f;
+
     Collider col;
     public Collider Collider => col;
     public float TopY => col != null ? col.bounds.max.y : transform.position.y;
@@ -98,22 +103,39 @@ public class OneWayPlatform : MonoBehaviour
     }
 
     /// <summary>
-    /// Evaluates upward pass-through for an airborne character moving up through this platform.
+    /// Evaluates upward pass-through for an airborne character moving up through this platform,
+    /// and optional edge-zone pass-through so characters (e.g. enemies) don't snag on platform edges.
     /// </summary>
-    public void UpdatePassThrough(Collider charCol, float velY)
+    public void UpdatePassThrough(Collider charCol, float velY, bool allowEdgePass = false)
     {
         if (col == null || charCol == null) return;
         if (droppingColliders.Contains(charCol)) return;
 
-        float charFeetY = charCol.bounds.min.y;
-        float platformTop = TopY;
+        Bounds pBounds = col.bounds;
+        Bounds cBounds = charCol.bounds;
+        float charFeetY = cBounds.min.y;
+        float platformTop = pBounds.max.y;
+        bool feetBelowTop = charFeetY < platformTop - 0.1f;
 
-        // If character's feet are below the platform top and character is moving upward, ignore collision
-        if (charFeetY < platformTop - 0.1f && velY > 0.1f)
+        // Edge-zone pass-through: ignore side/corner collisions in the left/right edge margins regardless of velY
+        if (allowEdgePass && edgePassWidth > 0f && feetBelowTop)
+        {
+            float effectiveEdge = Mathf.Min(edgePassWidth, pBounds.extents.x);
+            bool inEdgeZone = cBounds.center.x < pBounds.min.x + effectiveEdge ||
+                              cBounds.center.x > pBounds.max.x - effectiveEdge;
+            if (inEdgeZone)
+            {
+                Physics.IgnoreCollision(charCol, col, true);
+                return;
+            }
+        }
+
+        // Standard upward one-way pass-through
+        if (feetBelowTop && velY > 0.1f)
         {
             Physics.IgnoreCollision(charCol, col, true);
         }
-        else if (charFeetY >= platformTop - 0.15f)
+        else if (charFeetY >= platformTop - 0.15f || !pBounds.Intersects(cBounds))
         {
             Physics.IgnoreCollision(charCol, col, false);
         }

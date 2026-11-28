@@ -45,6 +45,7 @@ GameObject:
   - component: {fileID: 5093975903556746464}
   - component: {fileID: 5644973963015420605}
   - component: {fileID: 7192837465019283746}
+  - component: {fileID: 4196791846268278277}
   m_Layer: 6
   m_Name: Platform
   m_TagString: Untagged
@@ -189,6 +190,19 @@ MonoBehaviour:
   useLocalPosition: 0
   snapOnAwake: 1
   snapInPlayMode: 0
+--- !u!114 &4196791846268278277
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4247527373251516909}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 15dbf68d5b4e0014b83807c4b4d945ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::OneWayPlatform
+  edgePassWidth: 1
 --- !u!1 &5576327371769006381
 GameObject:
   m_ObjectHideFlags: 0
