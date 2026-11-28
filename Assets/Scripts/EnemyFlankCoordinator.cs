@@ -463,6 +463,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (!EnsurePlayerReferences()) return;
 
+        PlatformEntries.EnsureRegistryPopulated();
         if (PlatformEntries.ActivePlatformEntries.Count == 0)
         {
             foreach (var ai in registered)

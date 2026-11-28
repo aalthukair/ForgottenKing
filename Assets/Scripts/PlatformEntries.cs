@@ -12,6 +12,33 @@ public class PlatformEntries : MonoBehaviour
 {
     public static readonly List<PlatformEntries> ActivePlatformEntries = new List<PlatformEntries>();
 
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void ResetAndPopulateRegistry()
+    {
+        EnsureRegistryPopulated(true);
+    }
+
+    public static void EnsureRegistryPopulated(bool forceRefresh = false)
+    {
+        if (!forceRefresh && ActivePlatformEntries.Count > 0)
+        {
+            ActivePlatformEntries.RemoveAll(pe => pe == null || !pe.isActiveAndEnabled);
+            if (ActivePlatformEntries.Count > 0) return;
+        }
+
+        ActivePlatformEntries.Clear();
+        var found = Object.FindObjectsByType<PlatformEntries>(FindObjectsSortMode.None);
+        for (int i = 0; i < found.Length; i++)
+        {
+            var pe = found[i];
+            if (pe != null && pe.isActiveAndEnabled && !ActivePlatformEntries.Contains(pe))
+            {
+                ActivePlatformEntries.Add(pe);
+                pe.SyncEntries(false);
+            }
+        }
+    }
+
     [Header("Entry Count & Placement")]
     [Tooltip("Number of entry target points on this platform. Changing this auto-creates or removes child Entry_i Transforms.")]
     [Min(1)]
