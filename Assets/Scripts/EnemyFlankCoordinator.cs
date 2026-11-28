@@ -68,6 +68,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly Dictionary<EnemyAI, SlotAssignment> assignments = new Dictionary<EnemyAI, SlotAssignment>();
     readonly Dictionary<EnemyAI, PlayerTargetSlot> assignedTargetSlots = new Dictionary<EnemyAI, PlayerTargetSlot>();
     readonly Dictionary<EnemyAI, PlatformEntries> assignedEnemyPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
+    readonly Dictionary<EnemyAI, int> assignedPlatformEntryIndices = new Dictionary<EnemyAI, int>();
     readonly Dictionary<EnemyAI, Transform> assignedPlatformEntries = new Dictionary<EnemyAI, Transform>();
     readonly Dictionary<EnemyAI, List<GraphNode>> activeEnemyPaths = new Dictionary<EnemyAI, List<GraphNode>>();
 
@@ -143,6 +144,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
         activeEnemyPaths.Remove(ai);
         assignedTargetSlots.Remove(ai);
         assignedEnemyPlatforms.Remove(ai);
+        assignedPlatformEntryIndices.Remove(ai);
         assignedPlatformEntries.Remove(ai);
         if (registered.Remove(ai))
         {
@@ -166,6 +168,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 activeEnemyPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
                 assignedEnemyPlatforms.Remove(ai);
+                assignedPlatformEntryIndices.Remove(ai);
                 assignedPlatformEntries.Remove(ai);
                 assignments.Remove(ai);
             }
@@ -381,6 +384,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 activeEnemyPaths.Remove(ai);
                 assignedTargetSlots.Remove(ai);
                 assignedEnemyPlatforms.Remove(ai);
+                assignedPlatformEntryIndices.Remove(ai);
                 assignedPlatformEntries.Remove(ai);
                 continue;
             }
@@ -470,10 +474,11 @@ public class EnemyFlankCoordinator : MonoBehaviour
             {
                 if (ai != null && ai.IsActiveForCoordination)
                 {
-                    ai.SetAssignedPlatformEntry(null, null);
+                    ai.SetAssignedPlatformEntry(null, -1);
                 }
             }
             assignedEnemyPlatforms.Clear();
+            assignedPlatformEntryIndices.Clear();
             assignedPlatformEntries.Clear();
             return;
         }
@@ -496,12 +501,17 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 if (desiredPlatform == null)
                 {
                     assignedEnemyPlatforms.Remove(ai);
+                    assignedPlatformEntryIndices.Remove(ai);
                     assignedPlatformEntries.Remove(ai);
-                    ai.SetAssignedPlatformEntry(null, null);
+                    ai.SetAssignedPlatformEntry(null, -1);
                 }
                 else
                 {
                     assignedEnemyPlatforms[ai] = desiredPlatform;
+                    if (desiredPlatform != prevPlatform)
+                    {
+                        assignedPlatformEntryIndices.Remove(ai);
+                    }
                 }
             }
 
@@ -518,7 +528,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
         if (!anyPlatformGroupChanged) return;
 
-        // For each PlatformEntries with targeting enemies, randomly & evenly distribute its entry Transforms
+        // For each PlatformEntries with targeting enemies, randomly & evenly distribute its entry indices
+        // (preserving existing valid assignments when not force-reshuffling so enemies don't flip-flop mid-path)
         foreach (var kvp in platformGroups)
         {
             PlatformEntries platform = kvp.Key;
@@ -528,17 +539,43 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
             int entryCount = platform.entries.Count;
             int[] counts = new int[entryCount];
-            ShuffleList(enemiesForPlatform);
+            var needsAssignment = new List<EnemyAI>(enemiesForPlatform.Count);
+
+            if (!forceReshuffleAll)
+            {
+                for (int i = 0; i < enemiesForPlatform.Count; i++)
+                {
+                    EnemyAI ai = enemiesForPlatform[i];
+                    if (assignedPlatformEntryIndices.TryGetValue(ai, out int existingIdx) &&
+                        existingIdx >= 0 && existingIdx < entryCount &&
+                        platform.entries[existingIdx] != null &&
+                        ai.CurrentAssignedPlatform == platform &&
+                        ai.assignedPlatformEntryTarget != null)
+                    {
+                        counts[existingIdx]++;
+                    }
+                    else
+                    {
+                        needsAssignment.Add(ai);
+                    }
+                }
+            }
+            else
+            {
+                needsAssignment.AddRange(enemiesForPlatform);
+            }
+
+            ShuffleList(needsAssignment);
 
             int randomStartOffset = Random.Range(0, entryCount);
 
-            for (int i = 0; i < enemiesForPlatform.Count; i++)
+            for (int i = 0; i < needsAssignment.Count; i++)
             {
-                EnemyAI ai = enemiesForPlatform[i];
-                int bestIdx = randomStartOffset % entryCount;
-                int minCount = counts[bestIdx];
+                EnemyAI ai = needsAssignment[i];
+                int bestIdx = -1;
+                int minCount = int.MaxValue;
 
-                for (int e = 1; e < entryCount; e++)
+                for (int e = 0; e < entryCount; e++)
                 {
                     int candidateIdx = (randomStartOffset + e) % entryCount;
                     if (platform.entries[candidateIdx] == null) continue;
@@ -549,10 +586,13 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     }
                 }
 
+                if (bestIdx < 0) continue;
+
                 counts[bestIdx]++;
                 Transform chosenEntry = platform.entries[bestIdx];
+                assignedPlatformEntryIndices[ai] = bestIdx;
                 assignedPlatformEntries[ai] = chosenEntry;
-                ai.SetAssignedPlatformEntry(platform, chosenEntry);
+                ai.SetAssignedPlatformEntry(platform, bestIdx);
             }
         }
     }

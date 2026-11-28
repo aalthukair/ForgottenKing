@@ -470,7 +470,7 @@ MonoBehaviour:
   groundCastLift: 0.1
   minGroundNormalY: 0.5
   minJumpElevation: 1.2
-  maxJumpElevation: 10.5
+  maxJumpElevation: 30
   minDropElevation: 1.5
 --- !u!114 &1905281481916078634
 MonoBehaviour:

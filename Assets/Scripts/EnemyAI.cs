@@ -80,8 +80,10 @@ public class EnemyAI : MonoBehaviour
     [Header("Priority Target Queue (Read-Only)")]
     [Tooltip("The active head of the priority queue currently fed into AIDestinationSetter.target.")]
     public Transform currentQueuedTarget;
-    [Tooltip("Priority 0: Assigned PlatformEntries point (targeted first when on a different platform, or when closer than the player).")]
+    [Tooltip("Priority 0: Current active waypoint/entry along the assigned PlatformEntries approach path.")]
     public Transform assignedPlatformEntryTarget;
+    [Tooltip("Priority 0 (Read-Only): Remaining waypoints in the active PlatformEntries path (Sub_0 -> ... -> Entry_i).")]
+    public List<Transform> activeEntryWaypoints = new List<Transform>();
     [Tooltip("Priority 1: Assigned directional target slot on the player (Left, Right, Top, or Down).")]
     public PlayerTargetSlot assignedSlot = PlayerTargetSlot.Left;
     [Tooltip("Priority 1: Assigned directional target Transform on the player.")]
@@ -168,6 +170,9 @@ public class EnemyAI : MonoBehaviour
     float platformDropCooldownTimer;
 
     PlatformEntries currentAssignedPlatform;
+    int currentAssignedEntryIndex = -1;
+    readonly List<PlatformEntries.EntryWaypointStep> assignedEntryPath = new List<PlatformEntries.EntryWaypointStep>();
+    int activeEntryStepIndex;
     readonly HashSet<PlatformEntries> completedPlatformEntries = new HashSet<PlatformEntries>();
     readonly List<Transform> priorityTargetQueue = new List<Transform>(2);
 
@@ -182,6 +187,7 @@ public class EnemyAI : MonoBehaviour
     public Collider CurrentGroundCollider => currentGroundCollider;
     public Collider LastGroundCollider => lastGroundCollider;
     public PlatformEntries CurrentAssignedPlatform => currentAssignedPlatform;
+    public int CurrentAssignedEntryIndex => currentAssignedEntryIndex;
     public float FeetY => box != null ? box.bounds.min.y : transform.position.y;
     public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
     public bool IsAttackingOrStunned => enemy != null && (enemy.IsAttacking || enemy.IsStunned);
@@ -313,21 +319,108 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>
-    /// Sets Priority 0 in the target queue: an entry point on a <see cref="PlatformEntries"/> platform.
+    /// Sets Priority 0 in the target queue: an entry index on a <see cref="PlatformEntries"/> platform,
+    /// resolving its full ordered sub-entry &amp; cross-platform approach path.
     /// </summary>
-    public void SetAssignedPlatformEntry(PlatformEntries platform, Transform entryTransform)
+    public void SetAssignedPlatformEntry(PlatformEntries platform, int entryIndex)
     {
+        if (platform == null || entryIndex < 0)
+        {
+            ClearAssignedEntryPath();
+            RebuildPriorityQueueAndApplyTarget(true);
+            return;
+        }
+
         currentAssignedPlatform = platform;
-        assignedPlatformEntryTarget = entryTransform;
+        currentAssignedEntryIndex = entryIndex;
+        activeEntryStepIndex = 0;
+
+        Collider enemyCol = currentGroundCollider != null ? currentGroundCollider : lastGroundCollider;
+        PlatformEntries enemyCurrentPlatform = PlatformEntries.FromCollider(enemyCol);
+        platform.ResolveEntryPath(entryIndex, transform.position, enemyCurrentPlatform, assignedEntryPath);
+
+        SyncActiveEntryTargetFromPath();
         RebuildPriorityQueueAndApplyTarget(true);
     }
 
     /// <summary>
+    /// Sets Priority 0 in the target queue using an entry Transform on a <see cref="PlatformEntries"/> platform.
+    /// </summary>
+    public void SetAssignedPlatformEntry(PlatformEntries platform, Transform entryTransform)
+    {
+        if (platform == null || entryTransform == null)
+        {
+            ClearAssignedEntryPath();
+            RebuildPriorityQueueAndApplyTarget(true);
+            return;
+        }
+
+        if (platform.TryGetEntryIndex(entryTransform, out int entryIndex))
+        {
+            SetAssignedPlatformEntry(platform, entryIndex);
+            return;
+        }
+
+        currentAssignedPlatform = platform;
+        currentAssignedEntryIndex = -1;
+        activeEntryStepIndex = 0;
+        assignedEntryPath.Clear();
+        assignedEntryPath.Add(new PlatformEntries.EntryWaypointStep
+        {
+            target = entryTransform,
+            ownerPlatform = platform,
+            isPlatformMainEntry = true
+        });
+        SyncActiveEntryTargetFromPath();
+        RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    void ClearAssignedEntryPath()
+    {
+        assignedEntryPath.Clear();
+        activeEntryWaypoints.Clear();
+        activeEntryStepIndex = 0;
+        assignedPlatformEntryTarget = null;
+        currentAssignedPlatform = null;
+        currentAssignedEntryIndex = -1;
+    }
+
+    void SyncActiveEntryTargetFromPath()
+    {
+        while (activeEntryStepIndex < assignedEntryPath.Count && assignedEntryPath[activeEntryStepIndex].target == null)
+        {
+            activeEntryStepIndex++;
+        }
+
+        activeEntryWaypoints.Clear();
+        for (int i = activeEntryStepIndex; i < assignedEntryPath.Count; i++)
+        {
+            if (assignedEntryPath[i].target != null)
+                activeEntryWaypoints.Add(assignedEntryPath[i].target);
+        }
+
+        assignedPlatformEntryTarget = activeEntryStepIndex < assignedEntryPath.Count
+            ? assignedEntryPath[activeEntryStepIndex].target
+            : null;
+    }
+
+    bool IsPlatformInRemainingPath(PlatformEntries platform)
+    {
+        if (platform == null) return false;
+        for (int i = activeEntryStepIndex; i < assignedEntryPath.Count; i++)
+        {
+            if (assignedEntryPath[i].ownerPlatform == platform)
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Rebuilds the priority target queue:
-    /// - Only maintains a platform entry if it belongs to the platform the player is currently on AND
+    /// - Only maintains a platform entry path if it belongs to the platform the player is currently on AND
     ///   the enemy is on a DIFFERENT platform than the player.
     /// - If the enemy is on the SAME platform as the player (or if an entry belonged to any other platform),
-    ///   the entry is removed from the queue and the enemy immediately targets the player.
+    ///   the entry path is cleared and the enemy immediately targets the player.
     /// </summary>
     void RebuildPriorityQueueAndApplyTarget(bool forceRepathIfChanged)
     {
@@ -341,8 +434,11 @@ public class EnemyAI : MonoBehaviour
         // or if the enemy is already on the same platform as the player.
         if (!onDifferentPlatform || currentAssignedPlatform == null || currentAssignedPlatform != playerCurrentPlatform)
         {
-            assignedPlatformEntryTarget = null;
-            currentAssignedPlatform = null;
+            ClearAssignedEntryPath();
+        }
+        else
+        {
+            SyncActiveEntryTargetFromPath();
         }
 
         bool shouldQueuePlatformEntry =
@@ -390,31 +486,75 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>
-    /// Evaluates whether the front of the priority target queue (Platform Entry) has been reached
-    /// and should be dequeued so the enemy advances to the next target (or next platform / player).
+    /// Evaluates whether the active waypoint/entry at the front of the priority target queue has been reached
+    /// and advances through sub-entries until the destination platform's main entry is completed.
     /// </summary>
     void TickPriorityTargetQueue()
     {
         if (currentGroundCollider != null && currentGroundCollider != previousGroundCollider)
         {
             previousGroundCollider = currentGroundCollider;
-            // Landing on a new platform resets completed entries for other platforms and notifies the coordinator
-            completedPlatformEntries.Clear();
-            EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+            PlatformEntries landedPlatform = PlatformEntries.FromCollider(currentGroundCollider);
+
+            // If we landed on an intermediate linked platform along our current path, re-resolve from here
+            // so earlier climb sub-entries are skipped without losing our assigned destination entry.
+            if (landedPlatform != null &&
+                currentAssignedPlatform != null &&
+                landedPlatform != currentAssignedPlatform &&
+                currentAssignedEntryIndex >= 0 &&
+                IsPlatformInRemainingPath(landedPlatform))
+            {
+                currentAssignedPlatform.ResolveEntryPath(currentAssignedEntryIndex, transform.position, landedPlatform, assignedEntryPath);
+                activeEntryStepIndex = 0;
+                SyncActiveEntryTargetFromPath();
+            }
+            else
+            {
+                // Landing on a new platform resets completed entries for other platforms and notifies the coordinator
+                completedPlatformEntries.Clear();
+                EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+            }
         }
 
-        if (assignedPlatformEntryTarget != null && currentAssignedPlatform != null)
+        if (currentAssignedPlatform != null && activeEntryStepIndex < assignedEntryPath.Count)
         {
-            float distToEntry = Vector2.Distance(transform.position, assignedPlatformEntryTarget.position);
-            float platformTopY = currentAssignedPlatform.GetPlatformWorldBounds().max.y;
-            bool reachedHeight = FeetY >= platformTopY - 0.65f || currentGroundCollider == currentAssignedPlatform.PlatformCollider;
-            if (distToEntry <= entryReachDistance && reachedHeight)
+            SyncActiveEntryTargetFromPath();
+
+            if (activeEntryStepIndex < assignedEntryPath.Count)
             {
-                // Reached this platform entry on/at the platform: dequeue it!
-                completedPlatformEntries.Add(currentAssignedPlatform);
-                assignedPlatformEntryTarget = null;
-                currentAssignedPlatform = null;
-                EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+                PlatformEntries.EntryWaypointStep step = assignedEntryPath[activeEntryStepIndex];
+                if (step.target != null)
+                {
+                    float distToEntry = Vector2.Distance(transform.position, step.target.position);
+                    bool reached;
+
+                    if (step.isPlatformMainEntry && step.ownerPlatform != null)
+                    {
+                        float platformTopY = step.ownerPlatform.GetPlatformWorldBounds().max.y;
+                        bool reachedHeight = FeetY >= platformTopY - 0.65f || currentGroundCollider == step.ownerPlatform.PlatformCollider;
+                        reached = distToEntry <= entryReachDistance && reachedHeight;
+                    }
+                    else
+                    {
+                        reached = distToEntry <= entryReachDistance;
+                    }
+
+                    if (reached)
+                    {
+                        activeEntryStepIndex++;
+                        if (activeEntryStepIndex >= assignedEntryPath.Count)
+                        {
+                            // Reached the destination platform's final entry: mark complete and dequeue!
+                            completedPlatformEntries.Add(currentAssignedPlatform);
+                            ClearAssignedEntryPath();
+                            EnemyFlankCoordinator.Instance?.NotifyEnemyPlatformStateChanged(this);
+                        }
+                        else
+                        {
+                            SyncActiveEntryTargetFromPath();
+                        }
+                    }
+                }
             }
         }
 
