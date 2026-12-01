@@ -150,10 +150,13 @@ public class PlayerAudio : MonoBehaviour
         return src;
     }
 
+    float EffectiveVolume => masterVolume * GameSettings.SfxVolume;
+
     void Update()
     {
         float udt = Time.unscaledDeltaTime;
-        bool dead = combat != null && combat.IsDead;
+        bool paused = TimeController.Instance != null && TimeController.Instance.IsPaused;
+        bool dead = paused || (combat != null && combat.IsDead);
 
         TickFootsteps(udt, dead);
         TickSlideLoop(udt, dead);
@@ -218,7 +221,7 @@ public class PlayerAudio : MonoBehaviour
             float speedFactor = Mathf.Clamp01((vx - controller.slideEndSpeed) /
                                               Mathf.Max(controller.maxRunSpeed - controller.slideEndSpeed, 1f));
             slideLoopSource.volume = Mathf.MoveTowards(slideLoopSource.volume,
-                masterVolume * 0.65f * Mathf.Lerp(0.3f, 1f, speedFactor), udt * 8f);
+                EffectiveVolume * 0.65f * Mathf.Lerp(0.3f, 1f, speedFactor), udt * 8f);
             slideLoopSource.pitch = Mathf.Lerp(0.82f, 1.12f, speedFactor);
         }
         else if (slideLoopSource.isPlaying)
@@ -240,7 +243,7 @@ public class PlayerAudio : MonoBehaviour
                 warpLoopSource.clip = warpLoopClip;
                 warpLoopSource.Play();
             }
-            warpLoopSource.volume = Mathf.MoveTowards(warpLoopSource.volume, masterVolume * 0.65f, udt * 5f);
+            warpLoopSource.volume = Mathf.MoveTowards(warpLoopSource.volume, EffectiveVolume * 0.65f, udt * 5f);
         }
         else if (warpLoopSource.isPlaying)
         {
@@ -262,7 +265,7 @@ public class PlayerAudio : MonoBehaviour
                 absorbLoopSource.Play();
             }
             float progress = Mathf.Clamp01(absorber.holdProgress / Mathf.Max(absorber.holdTime, 0.05f));
-            absorbLoopSource.volume = masterVolume * Mathf.Lerp(0.35f, 0.85f, progress);
+            absorbLoopSource.volume = EffectiveVolume * Mathf.Lerp(0.35f, 0.85f, progress);
             absorbLoopSource.pitch = Mathf.Lerp(0.85f, 1.48f, progress);
         }
         else if (absorbLoopSource.isPlaying)
@@ -281,7 +284,7 @@ public class PlayerAudio : MonoBehaviour
         if (src == null) return;
 
         src.pitch = Mathf.Clamp(basePitch + Random.Range(-j, j), 0.5f, 2f);
-        src.PlayOneShot(clip, masterVolume * volumeScale);
+        src.PlayOneShot(clip, EffectiveVolume * volumeScale);
     }
 
     // ==================== PUBLIC TRIGGERS ====================

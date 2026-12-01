@@ -48,14 +48,52 @@ public class ElementAbsorber : MonoBehaviour
     public int AmountOf(Element e) => banked.TryGetValue(e, out int v) ? v : 0;
     public bool HasUnlocked(Element e) => unlocked.Contains(e);
     public IReadOnlyDictionary<Element, int> Banked => banked;
+    public IReadOnlyCollection<Element> Unlocked => unlocked;
+
+    /// <summary>Clears all banked and unlocked elements (used when starting a new run).</summary>
+    public void ClearState()
+    {
+        banked.Clear();
+        unlocked.Clear();
+        holdProgress = 0f;
+        orbTimer = 0f;
+    }
+
+    /// <summary>Restores saved banked and unlocked elements (used when continuing a run).</summary>
+    public void LoadState(IEnumerable<KeyValuePair<Element, int>> savedBanked, IEnumerable<Element> savedUnlocked)
+    {
+        ClearState();
+        if (savedBanked != null)
+        {
+            foreach (var kv in savedBanked)
+            {
+                if (kv.Key != Element.None && kv.Value > 0)
+                    banked[kv.Key] = kv.Value;
+            }
+        }
+        if (savedUnlocked != null)
+        {
+            foreach (var el in savedUnlocked)
+            {
+                if (el != Element.None)
+                    unlocked.Add(el);
+            }
+        }
+    }
 
     void Update()
     {
+        if (GameMenuUI.IsGameplayBlocked)
+        {
+            holdProgress = 0f;
+            orbTimer = 0f;
+            return;
+        }
+
         var target = FindAbsorbable();
         nearestBody = target != null ? target.enemyName : "none";
 
-        var kb = Keyboard.current;
-        bool holding = target != null && kb != null && kb[absorbKey].isPressed;
+        bool holding = target != null && GameSettings.IsPressed(GameAction.Absorb);
 
         if (!holding)
         {

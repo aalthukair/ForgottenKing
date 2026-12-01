@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Attached manually to any platform GameObject to define entry target points (typically at the edges),
@@ -76,10 +77,23 @@ public class PlatformEntries : MonoBehaviour
     }
 
     public static readonly List<PlatformEntries> ActivePlatformEntries = new List<PlatformEntries>();
+    static bool sceneHookRegistered;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticRegistry()
+    {
+        ActivePlatformEntries.Clear();
+        sceneHookRegistered = false;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void ResetAndPopulateRegistry()
     {
+        if (!sceneHookRegistered)
+        {
+            SceneManager.sceneLoaded += (_, __) => EnsureRegistryPopulated(true);
+            sceneHookRegistered = true;
+        }
         EnsureRegistryPopulated(true);
     }
 

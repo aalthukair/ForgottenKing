@@ -111,8 +111,13 @@ public class TimeWarp : MonoBehaviour
 
     void Update()
     {
-        var mouse = Mouse.current;
-        bool held = debugHoldWarp || (mouse != null && mouse.rightButton.isPressed);
+        if (GameMenuUI.IsGameplayBlocked)
+        {
+            if (slowing) ExitSlow(false);
+            return;
+        }
+
+        bool held = debugHoldWarp || GameSettings.IsPressed(GameAction.TimeWarp);
         if (!held) requireRightClickRelease = false;
 
         bool wantSlow = held && !requireRightClickRelease && !executing && charge > 0f && !IsPlayerDead();
@@ -135,7 +140,9 @@ public class TimeWarp : MonoBehaviour
 
             UpdateHoveredEnemy();
 
-            if (mouse != null && mouse.leftButton.wasPressedThisFrame) OnWarpClick();
+            bool strikePressed = (GameSettings.WasKeyboardActionPressedThisFrame(GameAction.Attack) && !GameMenuUI.IsPointerOverUI())
+                                 || GameSettings.WasGamepadActionPressedThisFrame(GameAction.Attack);
+            if (strikePressed) OnWarpClick();
         }
         else
         {
@@ -295,9 +302,19 @@ public class TimeWarp : MonoBehaviour
         executing = false;
     }
 
-    /// <summary>Update which enemy under/near the cursor is currently selected and highlighted during Time Warp.</summary>
+    /// <summary>Update which enemy under/near the cursor (or aimed by controller) is currently highlighted during Time Warp.</summary>
     void UpdateHoveredEnemy()
     {
+        // When using a controller, pick the enemy in range best aligned with stick aim (or closest).
+        if (GameSettings.PreferControllerPrompts && Gamepad.current != null)
+        {
+            var gp = Gamepad.current;
+            Vector2 aim = gp.rightStick.ReadValue();
+            if (aim.sqrMagnitude < 0.09f) aim = gp.leftStick.ReadValue();
+            SetHighlightedEnemy(EnemyForGamepadAim(aim));
+            return;
+        }
+
         var mouse = Mouse.current;
         if (mouse == null)
         {
@@ -315,6 +332,37 @@ public class TimeWarp : MonoBehaviour
         Vector3 world = ScreenToPlayerPlane(mouse.position.ReadValue());
         Enemy hovered = EnemyNear(world);
         SetHighlightedEnemy(hovered);
+    }
+
+    Enemy EnemyForGamepadAim(Vector2 aimDir)
+    {
+        Enemy best = null;
+        float bestScore = float.MaxValue;
+        float maxReachSqr = actionRadius * actionRadius;
+        bool hasAim = aimDir.sqrMagnitude >= 0.09f;
+        Vector2 normAim = hasAim ? aimDir.normalized : Vector2.zero;
+
+        foreach (var e in Object.FindObjectsByType<Enemy>())
+        {
+            if (e.IsDead) continue;
+            Vector3 toEnemy = e.transform.position - transform.position;
+            toEnemy.z = 0f;
+            float distSqr = toEnemy.sqrMagnitude;
+            if (distSqr > maxReachSqr) continue;
+
+            float score = Mathf.Sqrt(distSqr);
+            if (hasAim && score > 0.01f)
+            {
+                float dot = Vector2.Dot(new Vector2(toEnemy.x, toEnemy.y) / score, normAim);
+                score *= (1.4f - 0.8f * dot);
+            }
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = e;
+            }
+        }
+        return best;
     }
 
     /// <summary>A left click while slowed: immediately teleport to the highlighted enemy and end Time Warp.</summary>
@@ -348,7 +396,7 @@ public class TimeWarp : MonoBehaviour
         float bestCenterSqr = float.MaxValue;
         float maxReachSqr = actionRadius * actionRadius;
 
-        foreach (var e in Object.FindObjectsByType<Enemy>(FindObjectsSortMode.None))
+        foreach (var e in Object.FindObjectsByType<Enemy>())
         {
             if (e.IsDead) continue;
 

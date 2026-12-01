@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 /// <summary>
 /// Allows characters (Player and Enemies) to jump up through this platform from below,
@@ -39,8 +40,27 @@ public class OneWayPlatform : MonoBehaviour
         ActivePlatforms.Remove(this);
     }
 
+    static bool sceneHookRegistered;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStaticState()
+    {
+        ActivePlatforms.Clear();
+        sceneHookRegistered = false;
+    }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void AutoInitScenePlatforms()
+    {
+        if (!sceneHookRegistered)
+        {
+            SceneManager.sceneLoaded += (_, __) => InitCurrentScenePlatforms();
+            sceneHookRegistered = true;
+        }
+        InitCurrentScenePlatforms();
+    }
+
+    static void InitCurrentScenePlatforms()
     {
         var arenaPlatformsRoot = GameObject.Find("ArenaPlatforms");
         if (arenaPlatformsRoot != null)

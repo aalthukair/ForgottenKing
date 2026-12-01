@@ -272,51 +272,53 @@ public class PlayerController : MonoBehaviour
         jumpHeld = false;
         crouchHeld = false;
 
-        var kb = Keyboard.current;
-        if (kb != null)
+        if (GameMenuUI.IsGameplayBlocked)
         {
-            bool aPressed = kb.aKey.isPressed || kb.leftArrowKey.isPressed;
-            bool dPressed = kb.dKey.isPressed || kb.rightArrowKey.isPressed;
-            bool aDown = kb.aKey.wasPressedThisFrame || kb.leftArrowKey.wasPressedThisFrame;
-            bool dDown = kb.dKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame;
-
-            if (aDown) lastMoveDir = -1;
-            if (dDown) lastMoveDir = 1;
-
-            if (aPressed && dPressed)
-            {
-                inputX = lastMoveDir;
-            }
-            else if (aPressed)
-            {
-                inputX = -1f;
-                lastMoveDir = -1;
-            }
-            else if (dPressed)
-            {
-                inputX = 1f;
-                lastMoveDir = 1;
-            }
-
-            jumpPressed |= kb.spaceKey.wasPressedThisFrame;
-            jumpHeld    |= kb.spaceKey.isPressed;
-            dashPressed |= kb.leftShiftKey.wasPressedThisFrame;
-            crouchHeld  |= kb.sKey.isPressed || kb.downArrowKey.isPressed || kb.leftCtrlKey.isPressed;
+            return;
         }
 
-        var gp = Gamepad.current;
-        if (gp != null)
+        // Keyboard / Mouse (respects custom bindings in GameSettings)
+        bool aPressed = GameSettings.IsKeyboardActionPressed(GameAction.MoveLeft);
+        bool dPressed = GameSettings.IsKeyboardActionPressed(GameAction.MoveRight);
+        bool aDown = GameSettings.WasKeyboardActionPressedThisFrame(GameAction.MoveLeft);
+        bool dDown = GameSettings.WasKeyboardActionPressedThisFrame(GameAction.MoveRight);
+
+        if (aDown) lastMoveDir = -1;
+        if (dDown) lastMoveDir = 1;
+
+        if (aPressed && dPressed)
         {
-            float gx = gp.leftStick.x.ReadValue();
+            inputX = lastMoveDir;
+        }
+        else if (aPressed)
+        {
+            inputX = -1f;
+            lastMoveDir = -1;
+        }
+        else if (dPressed)
+        {
+            inputX = 1f;
+            lastMoveDir = 1;
+        }
+
+        jumpPressed |= GameSettings.WasKeyboardActionPressedThisFrame(GameAction.Jump);
+        jumpHeld    |= GameSettings.IsKeyboardActionPressed(GameAction.Jump);
+        dashPressed |= GameSettings.WasKeyboardActionPressedThisFrame(GameAction.Dash);
+        crouchHeld  |= GameSettings.IsKeyboardActionPressed(GameAction.Crouch);
+
+        // Controller (respects custom bindings in GameSettings)
+        if (Gamepad.current != null)
+        {
+            float gx = GameSettings.ReadGamepadHorizontal();
             if (Mathf.Abs(gx) > 0.2f)
             {
                 inputX += gx;
                 lastMoveDir = gx > 0f ? 1 : -1;
             }
-            jumpPressed |= gp.buttonSouth.wasPressedThisFrame;
-            jumpHeld    |= gp.buttonSouth.isPressed;
-            dashPressed |= gp.rightShoulder.wasPressedThisFrame || gp.buttonWest.wasPressedThisFrame;
-            crouchHeld  |= gp.buttonEast.isPressed;
+            jumpPressed |= GameSettings.WasGamepadActionPressedThisFrame(GameAction.Jump);
+            jumpHeld    |= GameSettings.IsGamepadActionPressed(GameAction.Jump);
+            dashPressed |= GameSettings.WasGamepadActionPressedThisFrame(GameAction.Dash);
+            crouchHeld  |= GameSettings.IsGamepadActionPressed(GameAction.Crouch);
         }
 
         if (Mathf.Abs(debugMoveX) > 0.01f)

@@ -107,14 +107,17 @@ public class EnemyAudio : MonoBehaviour
         return src;
     }
 
+    float EffectiveVolume => masterVolume * GameSettings.SfxVolume;
+
     void Update()
     {
         if (enemy == null) return;
         float udt = Time.unscaledDeltaTime;
+        bool paused = TimeController.Instance != null && TimeController.Instance.IsPaused;
 
-        TickFootsteps();
-        TickMarkedLoop(udt);
-        TickAshDecayLoop(udt);
+        if (!paused) TickFootsteps();
+        TickMarkedLoop(udt, paused);
+        TickAshDecayLoop(udt, paused);
     }
 
     void TickFootsteps()
@@ -149,11 +152,11 @@ public class EnemyAudio : MonoBehaviour
         }
     }
 
-    void TickMarkedLoop(float udt)
+    void TickMarkedLoop(float udt, bool paused)
     {
         if (markedLoopSource == null) return;
 
-        bool active = !enemy.IsDead && markedLoopClip != null && enemy.marked;
+        bool active = !paused && !enemy.IsDead && markedLoopClip != null && enemy.marked;
         if (active)
         {
             if (!markedLoopSource.isPlaying)
@@ -161,7 +164,7 @@ public class EnemyAudio : MonoBehaviour
                 markedLoopSource.clip = markedLoopClip;
                 markedLoopSource.Play();
             }
-            markedLoopSource.volume = Mathf.MoveTowards(markedLoopSource.volume, masterVolume * 0.55f, udt * 6f);
+            markedLoopSource.volume = Mathf.MoveTowards(markedLoopSource.volume, EffectiveVolume * 0.55f, udt * 6f);
         }
         else if (markedLoopSource.isPlaying)
         {
@@ -170,11 +173,11 @@ public class EnemyAudio : MonoBehaviour
         }
     }
 
-    void TickAshDecayLoop(float udt)
+    void TickAshDecayLoop(float udt, bool paused)
     {
         if (decayLoopSource == null) return;
 
-        bool decaying = ashDecayLoopClip != null && enemy.CanAbsorb;
+        bool decaying = !paused && ashDecayLoopClip != null && enemy.CanAbsorb;
         if (decaying)
         {
             if (!decayLoopSource.isPlaying)
@@ -183,8 +186,8 @@ public class EnemyAudio : MonoBehaviour
                 decayLoopSource.Play();
             }
             float rem = Mathf.Clamp01(enemy.AbsorbTimeRemaining / Mathf.Max(enemy.absorbWindow, 0.1f));
-            float targetVol = masterVolume * 0.5f * Mathf.Sin(rem * Mathf.PI);
-            decayLoopSource.volume = Mathf.MoveTowards(decayLoopSource.volume, Mathf.Max(0.12f * masterVolume, targetVol), udt * 4f);
+            float targetVol = EffectiveVolume * 0.5f * Mathf.Sin(rem * Mathf.PI);
+            decayLoopSource.volume = Mathf.MoveTowards(decayLoopSource.volume, Mathf.Max(0.12f * EffectiveVolume, targetVol), udt * 4f);
         }
         else if (decayLoopSource.isPlaying)
         {
@@ -201,7 +204,7 @@ public class EnemyAudio : MonoBehaviour
         if (src == null) return;
 
         src.pitch = Mathf.Clamp(basePitch + Random.Range(-pitchJitter, pitchJitter), 0.5f, 2f);
-        src.PlayOneShot(clip, masterVolume * volumeScale);
+        src.PlayOneShot(clip, EffectiveVolume * volumeScale);
     }
 
     // ==================== PUBLIC TRIGGERS ====================
@@ -253,7 +256,7 @@ public class EnemyAudio : MonoBehaviour
         var src = temp.AddComponent<AudioSource>();
         ConfigureSource(src, false);
         src.pitch = Random.Range(0.94f, 1.06f);
-        src.PlayOneShot(vaporizeClip, masterVolume * 0.85f);
+        src.PlayOneShot(vaporizeClip, EffectiveVolume * 0.85f);
         Destroy(temp, vaporizeClip.length + 0.1f);
     }
 

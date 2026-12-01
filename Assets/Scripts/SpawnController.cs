@@ -182,7 +182,7 @@ public class SpawnController : MonoBehaviour
             ui.Bind(this);
         }
 
-        if (spawnOnStart)
+        if (spawnOnStart && state == RoundState.Idle && !GameMenuUI.ShouldHoldInitialSpawn)
         {
             StartRounds();
         }
@@ -258,20 +258,27 @@ public class SpawnController : MonoBehaviour
     /// <summary>Starts the rounds loop from round 1.</summary>
     public void StartRounds()
     {
-        totalKills = 0;
+        StartFromRound(1, 0);
+    }
+
+    /// <summary>Starts or resumes the rounds loop from a specific 1-based round and kill total.</summary>
+    public void StartFromRound(int startRound, int initialTotalKills = 0)
+    {
+        int targetRound = Mathf.Max(1, startRound);
+        totalKills = Mathf.Max(0, initialTotalKills);
         roundKills = 0;
         currentRound = 0;
         remainingToSpawn = 0;
 
         if (initialRoundDelay > 0f)
         {
-            pendingRound = 1;
+            pendingRound = targetRound;
             nextRoundTimer = initialRoundDelay;
             state = RoundState.Intermission;
         }
         else
         {
-            SpawnRound(1);
+            SpawnRound(targetRound);
         }
     }
 

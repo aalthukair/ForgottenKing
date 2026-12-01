@@ -74,6 +74,12 @@ public class RoundUI : MonoBehaviour
         RefreshCorner();
     }
 
+    /// <summary>Shows or hides the round HUD overlay (used while the main menu or end screen is active).</summary>
+    public void SetVisible(bool visible)
+    {
+        if (canvas != null) canvas.enabled = visible;
+    }
+
     void Subscribe()
     {
         if (subscribed || spawner == null) return;
@@ -252,13 +258,15 @@ public class RoundUI : MonoBehaviour
 
     void HandleAllRoundsCompleted(int finalRound)
     {
-        ShowBanner("VICTORY", $"ALL {finalRound} ROUNDS CLEARED  •  {spawner.TotalKills} KILLS", bannerClearedColor, 0f, true);
+        if (GameMenuUI.Instance == null)
+            ShowBanner("VICTORY", $"ALL {finalRound} ROUNDS CLEARED  •  {spawner.TotalKills} KILLS", bannerClearedColor, 0f, true);
         RefreshCorner();
     }
 
     void HandleGameOver(int roundReached)
     {
-        ShowBanner("DEFEATED", $"REACHED ROUND {Mathf.Max(1, roundReached)}  •  {spawner.TotalKills} KILLS", bannerDefeatColor, 0f, true);
+        if (GameMenuUI.Instance == null)
+            ShowBanner("DEFEATED", $"REACHED ROUND {Mathf.Max(1, roundReached)}  •  {spawner.TotalKills} KILLS", bannerDefeatColor, 0f, true);
         RefreshCorner();
     }
 

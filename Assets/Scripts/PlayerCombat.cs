@@ -40,15 +40,27 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     [Tooltip("The HitBox child. Toggled by the attack animations, not by this script.")]
     public AttackHitbox attackHitbox;
 
+    [Header("Fall Out Of Bounds")]
+    [Tooltip("Kill the player immediately if they fall below the arena.")]
+    public bool dieOnFallOut = true;
+    [Tooltip("Automatically compute the fall-death height below the lowest ground collider in the scene.")]
+    public bool autoDetectFallDeathY = true;
+    [Tooltip("World units below the lowest ground collider before falling kills the player.")]
+    [Min(1f)] public float fallDeathMargin = 6f;
+    [Tooltip("Manual world Y threshold used when autoDetectFallDeathY is disabled (or if no ground colliders exist).")]
+    public float fallDeathY = -8f;
+
     [Header("Debug (read-only)")]
     public float health;
     public int comboIndex;
     public bool dead;
+    public float resolvedFallDeathY;
 
     PlayerController controller;
     PlayerAudio audioFX;
     TimeWarp warp;
     Animator anim;
+    Rigidbody rb;
     float attackTimer;      // > 0 while a swing is still playing
     float comboTimer;       // grace after a swing to continue the string
     float invulnTimer;
@@ -75,6 +87,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         audioFX = GetComponent<PlayerAudio>();
         warp = GetComponent<TimeWarp>();
         anim = GetComponentInChildren<Animator>();
+        rb = GetComponent<Rigidbody>();
         health = maxHealth;
 
         if (attackHitbox != null)
@@ -84,6 +97,37 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         }
 
         CacheSwingDurations();
+        ResolveFallDeathY();
+    }
+
+    void ResolveFallDeathY()
+    {
+        resolvedFallDeathY = fallDeathY;
+        if (!autoDetectFallDeathY) return;
+
+        LayerMask mask = controller != null ? controller.groundMask : (LayerMask)(~0);
+        float lowestY = float.PositiveInfinity;
+        bool found = false;
+
+        foreach (var col in Object.FindObjectsByType<Collider>())
+        {
+            if (col == null || !col.enabled || col.isTrigger) continue;
+            if (col.transform.IsChildOf(transform)) continue;
+            int layerBit = 1 << col.gameObject.layer;
+            if ((mask.value & layerBit) == 0) continue;
+
+            float minY = col.bounds.min.y;
+            if (minY < lowestY)
+            {
+                lowestY = minY;
+                found = true;
+            }
+        }
+
+        if (found)
+        {
+            resolvedFallDeathY = lowestY - Mathf.Max(1f, fallDeathMargin);
+        }
     }
 
     /// <summary>Read each swing's real clip length, so a swing runs exactly as long as it looks.</summary>
@@ -99,9 +143,22 @@ public class PlayerCombat : MonoBehaviour, IDamageable
                 if (clip.name == names[i]) swingDurations[i] = clip.length;
     }
 
+    /// <summary>Sets current health clamped to [0, maxHealth] (used when continuing a saved run).</summary>
+    public void SetHealth(float value)
+    {
+        health = Mathf.Clamp(value, 0f, maxHealth);
+    }
+
     void Update()
     {
         if (dead) return;
+        if (GameMenuUI.IsGameplayBlocked) return;
+
+        if (dieOnFallOut && transform.position.y < resolvedFallDeathY)
+        {
+            KillByFall();
+            return;
+        }
 
         if (invulnTimer > 0f) invulnTimer -= Time.deltaTime;
 
@@ -140,8 +197,9 @@ public class PlayerCombat : MonoBehaviour, IDamageable
 
         if (controller != null) controller.IsAttacking = IsAttacking;
 
-        var mouse = Mouse.current;
-        if (mouse != null && mouse.leftButton.wasPressedThisFrame) OnAttackPressed();
+        bool kbAttack = GameSettings.WasKeyboardActionPressedThisFrame(GameAction.Attack) && !GameMenuUI.IsPointerOverUI();
+        bool gpAttack = GameSettings.WasGamepadActionPressedThisFrame(GameAction.Attack);
+        if (kbAttack || gpAttack) OnAttackPressed();
     }
 
     /// <summary>
@@ -281,6 +339,40 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         if (audioFX != null) audioFX.PlayHurt();
         if (controller != null)
             controller.ApplyStun(hitStunTime, new Vector2(push * hitKnockback, hitKnockback * 0.35f));
+    }
+
+    /// <summary>
+    /// Kills the player immediately upon falling out of the arena, bypassing post-hit
+    /// invulnerability and halting the fall so the camera does not plunge into the void.
+    /// </summary>
+    public void KillByFall()
+    {
+        if (dead) return;
+
+        dead = true;
+        health = 0f;
+        comboIndex = 0;
+        attackTimer = 0f;
+        queuedSwing = false;
+        comboTimer = 0f;
+        invulnTimer = 0f;
+
+        if (controller != null)
+        {
+            controller.IsAttacking = false;
+            controller.ApplyStun(999f, Vector2.zero);
+        }
+        if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+        if (rb != null)
+        {
+            rb.linearVelocity = Vector3.zero;
+            rb.isKinematic = true;
+        }
+
+        GameFeel.Shake(0.25f);
+        HurtScreenFX.Flash(hurtVignetteDuration);
+        if (anim != null) anim.SetBool(H_IsDead, true);
+        if (audioFX != null) audioFX.PlayDeath();
     }
 
     /// <summary>

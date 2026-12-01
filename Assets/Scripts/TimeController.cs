@@ -34,6 +34,7 @@ public class TimeController : MonoBehaviour
     float hitstopTimer;
     float baseFixedDelta;
     float executionScale;   // 0 = not executing
+    bool paused;
 
     /// <summary>
     /// Hold a slow-motion scale for a scripted flourish (the mark execution chain).
@@ -41,20 +42,52 @@ public class TimeController : MonoBehaviour
     /// </summary>
     public void RequestExecutionScale(float scale) => executionScale = scale;
 
+    public bool IsPaused => paused;
     public bool IsSlowed => slowRequested;
     public bool InHitstop => hitstopTimer > 0f;
+
+    /// <summary>Hard-pause or resume gameplay time (highest priority, used by menus).</summary>
+    public void SetPaused(bool on)
+    {
+        if (paused == on) return;
+        paused = on;
+        if (paused)
+        {
+            currentScale = 0f;
+            Time.timeScale = 0f;
+            Time.fixedDeltaTime = baseFixedDelta;
+        }
+        else
+        {
+            currentScale = 1f;
+            Time.timeScale = 1f;
+            Time.fixedDeltaTime = baseFixedDelta;
+        }
+    }
+
+    /// <summary>Cleanly restores normal time scale and fixed delta before loading a scene.</summary>
+    public void ResetForSceneTransition()
+    {
+        paused = false;
+        slowRequested = false;
+        executionScale = 0f;
+        hitstopTimer = 0f;
+        currentScale = 1f;
+        Time.timeScale = 1f;
+        Time.fixedDeltaTime = baseFixedDelta > 0.005f ? baseFixedDelta : 0.02f;
+    }
 
     void Awake()
     {
         Instance = this;
-        baseFixedDelta = Time.fixedDeltaTime;
+        baseFixedDelta = Time.fixedDeltaTime >= 0.005f ? Time.fixedDeltaTime : 0.02f;
     }
 
     void OnDestroy()
     {
         if (Instance == this) Instance = null;
         Time.timeScale = 1f;
-        Time.fixedDeltaTime = baseFixedDelta;
+        Time.fixedDeltaTime = baseFixedDelta > 0.005f ? baseFixedDelta : 0.02f;
     }
 
     /// <summary>Hold time in the slow state. Call every frame the warp is held.</summary>
@@ -71,6 +104,14 @@ public class TimeController : MonoBehaviour
 
     void Update()
     {
+        if (paused)
+        {
+            currentScale = 0f;
+            Time.timeScale = 0f;
+            Time.fixedDeltaTime = baseFixedDelta;
+            return;
+        }
+
         float target;
         float blend;
 

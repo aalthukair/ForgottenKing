@@ -254,8 +254,7 @@ public class ElementWheel : MonoBehaviour
 
     void Update()
     {
-        var kb = Keyboard.current;
-        open = debugHoldOpen || (kb != null && kb[openKey].isPressed);
+        open = !GameMenuUI.IsGameplayBlocked && (debugHoldOpen || GameSettings.IsPressed(GameAction.ElementWheel));
 
         float dt = Time.unscaledDeltaTime;
         shown = Mathf.MoveTowards(shown, open ? 1f : 0f, dt / Mathf.Max(openTime, 0.01f));
@@ -293,24 +292,43 @@ public class ElementWheel : MonoBehaviour
         hovered = Element.None;
         int hoverIndex = -1;
 
-        var mouse = Mouse.current;
-        if (mouse != null && slots.Length > 0)
+        var gp = Gamepad.current;
+        Vector2 stick = Vector2.zero;
+        if (gp != null)
         {
-            Vector2 screen = mouse.position.ReadValue();
-            Vector2 centre = new Vector2(Screen.width, Screen.height) * 0.5f;
-            Vector2 d = screen - centre;
+            stick = gp.rightStick.ReadValue();
+            if (stick.sqrMagnitude < 0.16f) stick = gp.leftStick.ReadValue();
+        }
 
-            // Scale the dead zone the same way the canvas scales, so it feels identical
-            // at any resolution.
-            float scale = Screen.height / 1080f;
-            if (d.magnitude > centreDeadZone * scale)
+        if (stick.sqrMagnitude >= 0.16f && slots.Length > 0)
+        {
+            float deg = Mathf.Atan2(stick.y, stick.x) * Mathf.Rad2Deg;
+            float step = 360f / slots.Length;
+            float rel = Mathf.Repeat(90f - deg + step * 0.5f, 360f);
+            hoverIndex = Mathf.Clamp((int)(rel / step), 0, slots.Length - 1);
+            hovered = slots[hoverIndex].element;
+        }
+        else
+        {
+            var mouse = Mouse.current;
+            if (mouse != null && slots.Length > 0)
             {
-                float deg = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
-                float step = 360f / slots.Length;
-                // Invert the clockwise-from-top mapping used when placing the wedges.
-                float rel = Mathf.Repeat(90f - deg + step * 0.5f, 360f);
-                hoverIndex = Mathf.Clamp((int)(rel / step), 0, slots.Length - 1);
-                hovered = slots[hoverIndex].element;
+                Vector2 screen = mouse.position.ReadValue();
+                Vector2 centre = new Vector2(Screen.width, Screen.height) * 0.5f;
+                Vector2 d = screen - centre;
+
+                // Scale the dead zone the same way the canvas scales, so it feels identical
+                // at any resolution.
+                float scale = Screen.height / 1080f;
+                if (d.magnitude > centreDeadZone * scale)
+                {
+                    float deg = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+                    float step = 360f / slots.Length;
+                    // Invert the clockwise-from-top mapping used when placing the wedges.
+                    float rel = Mathf.Repeat(90f - deg + step * 0.5f, 360f);
+                    hoverIndex = Mathf.Clamp((int)(rel / step), 0, slots.Length - 1);
+                    hovered = slots[hoverIndex].element;
+                }
             }
         }
 
