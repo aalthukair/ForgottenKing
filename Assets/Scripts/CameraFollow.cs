@@ -43,8 +43,12 @@ public class CameraFollow : MonoBehaviour
     public float shakeDamping = 9f;
     [Tooltip("Hard ceiling on shake displacement, so nothing can throw the camera off the player.")]
     public float maxShake = 0.35f;
-    [Tooltip("Shake oscillations per second.")]
-    public float shakeFrequency = 22f;
+    [Tooltip("How many times a second the shake snaps to a new offset. Higher = busier.")]
+    public float shakeFrequency = 34f;
+    [Tooltip("0 = even falloff, 1 = all the throw in the first few frames.")]
+    [Range(0f, 1f)] public float shakePunch = 0.75f;
+    [Tooltip("Vertical shake relative to horizontal. Under 1 keeps the horizon steadier.")]
+    [Range(0f, 1f)] public float verticalShakeMult = 0.7f;
 
     float fixedZ;
     Vector3 currentVel;
@@ -54,6 +58,8 @@ public class CameraFollow : MonoBehaviour
     float zoomOffset, zoomTarget, zoomVel;
     float shakeAmount;
     Vector2 shakeSeed;
+    Vector2 shakeStep;
+    float shakeStepTimer;
 
     /// <summary>Push the camera back (negative) or in (positive) from its resting depth.</summary>
     public void SetZoomOffset(float offset) => zoomTarget = offset;
@@ -117,17 +123,31 @@ public class CameraFollow : MonoBehaviour
         float newY = Mathf.SmoothDamp(cam.y, targetY, ref currentVel.y, smoothTime * verticalSmoothMult, maxSpeed, dt);
 
         // Shake is a pure offset layered on top, so it never fights the follow or drifts.
-        // Sine is exactly zero-mean, so a shake always returns to centre. Perlin noise is
-        // not, and a sustained bias is what let the camera wander away from the knight.
-        // Two incommensurate frequencies stop it tracing a straight diagonal.
+        //
+        // Sample-and-hold rather than a sine: the offset snaps to a new random direction
+        // at a fixed rate and HOLDS there until the next step. A sine sweeps smoothly
+        // through every position in between, which is what read as floaty; holding each
+        // position makes the camera look struck instead of swayed. Each step is mirrored
+        // against the previous one so the pair averages to zero and the shake cannot
+        // leave the camera sitting off the player.
         Vector2 shake = Vector2.zero;
         if (shakeAmount > 0f)
         {
-            float t = Time.unscaledTime * shakeFrequency;
-            shake = new Vector2(
-                Mathf.Sin(t + shakeSeed.x),
-                Mathf.Sin(t * 1.37f + shakeSeed.y)) * shakeAmount;
+            shakeStepTimer -= dt;
+            if (shakeStepTimer <= 0f)
+            {
+                shakeStepTimer += 1f / Mathf.Max(shakeFrequency, 0.01f);
+                float ang = Random.value * Mathf.PI * 2f;
+                var next = new Vector2(Mathf.Cos(ang), Mathf.Sin(ang) * verticalShakeMult);
+                // Bias away from the previous step so successive holds oppose each other.
+                if (Vector2.Dot(next, shakeStep) > 0f) next = -next;
+                shakeStep = next;
+            }
+            // Sharpened falloff: the first frames carry most of the throw.
+            float punch = shakeAmount * shakeAmount / Mathf.Max(maxShake, 0.0001f);
+            shake = shakeStep * Mathf.Lerp(shakeAmount, punch, shakePunch);
         }
+        else shakeStepTimer = 0f;
 
         // Rotation is never written at all; Z only ever moves by the zoom offset.
         transform.position = new Vector3(newX + shake.x, newY + shake.y, fixedZ + zoomOffset);

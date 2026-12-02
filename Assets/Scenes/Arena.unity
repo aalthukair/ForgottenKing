@@ -266,7 +266,7 @@ Transform:
   m_GameObject: {fileID: 285719496}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0.2142857, y: -9, z: 0}
+  m_LocalPosition: {x: 0.2142857, y: -10, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -555,9 +555,11 @@ MonoBehaviour:
   lookAheadSmooth: 0.45
   verticalSmoothMult: 1.8
   zoomSmooth: 0.2
-  shakeDamping: 9
-  maxShake: 0.35
-  shakeFrequency: 22
+  shakeDamping: 13
+  maxShake: 0.76
+  shakeFrequency: 34
+  shakePunch: 0.75
+  verticalShakeMult: 0.7
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -952,19 +954,19 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerController
   maxRunSpeed: 11
-  accelTime: 0.22
-  decelTime: 0.15
-  airControl: 0.731
-  airDrag: 1.5
-  jumpHeight: 8.56
-  gravity: 45.8
-  fallGravityMult: 1.45
+  accelTime: 0.04
+  decelTime: 0.09
+  airControl: 0.7386432
+  airDrag: 1.17
+  jumpHeight: 7.83
+  gravity: 62.4
+  fallGravityMult: 2.06
   lowJumpMult: 2.2
   coyoteTime: 0.1
   jumpBuffer: 0.1
-  maxFallSpeed: 40.4
-  dashSpeed: 31.2
-  dashDuration: 0.65
+  maxFallSpeed: 42.4
+  dashSpeed: 39.6
+  dashDuration: 0.45
   dashCooldown: 0.4
   dashJumpWindow: 0.2
   dashJumpBoost: 11.1
@@ -1079,10 +1081,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PlayerCombat
   maxHealth: 100
   comboLength: 2
-  comboWindow: 0.5
+  comboWindow: 0.32
   chainLead: 0.06
-  hitStunTime: 0.3
-  hitKnockback: 7
+  hitStunTime: 0.2
+  hitKnockback: 1.02
   invulnTime: 0.45
   hurtVignetteDuration: 0.3
   attackHitbox: {fileID: 2101145438}
@@ -1956,7 +1958,7 @@ Transform:
   m_GameObject: {fileID: 1040620004}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.2142857, y: -9, z: 0}
+  m_LocalPosition: {x: -0.2142857, y: -10, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -2303,6 +2305,38 @@ MonoBehaviour:
   landFps: 16
   landRise: 1
   spritePoolSize: 24
+  blinkShardLength: 3.2
+  blinkShardsPerStep: 3
+  blinkSteps: 10
+  blinkShardSize: 0.22
+  blinkShardLife: 0.26
+  blinkShardColor: {r: 0.72, g: 0.52, b: 1, a: 1}
+  blinkTrailHeight: 0.15
+  blinkTrailSpread: 1.1
+  ghostPoolSize: 6
+  ghostAlpha: 0.34
+  ghostFade: 0.42
+  ghostTint: {r: 0.46, g: 0.38, b: 0.66, a: 1}
+  ghostRise: 0.5
+  ghostSmokePuffs: 10
+  hitSparkCount: 14
+  hitSparkSpeed: 17.3
+  hitSparkSize: 0.19
+  hitSparkLife: 0.16
+  hitDebrisCount: 15
+  hitDebrisSpeed: 20
+  hitDebrisSize: 0.44
+  hitDebrisLife: 1.35
+  hitDebrisGravity: 6
+  hitDebrisBackBias: 2
+  hitFlashSize: 1.9
+  hitFlashLife: 0.085
+  hitFlashAlpha: 0.6
+  slideDustCount: 5
+  slideDustSize: 0.42
+  slideDustLife: 0.42
+  slideDustAlpha: 0.42
+  slideDustSpeed: 2.4
   worldScale: 1
 --- !u!114 &1616347221
 MonoBehaviour:
@@ -2320,7 +2354,7 @@ MonoBehaviour:
   - {fileID: 3188622148516605112, guid: 67f5b5b2abdd3bc4c9019ecd23a46c49, type: 3}
   - {fileID: 3188622148516605112, guid: c1000000000000000000000000000010, type: 3}
   spawnOnStart: 1
-  firstRoundCount: 5
+  firstRoundCount: 1
   enemiesAddedPerRound: 2
   maxEnemiesPerRound: 30
   roundCountOverrides: 
@@ -2845,7 +2879,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 372971510985435353, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 7
+      value: 6
       objectReference: {fileID: 0}
     - target: {fileID: 372971510985435353, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: m_LocalPosition.z
@@ -2889,7 +2923,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 5109523779552039747, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 3
+      value: 4
       objectReference: {fileID: 0}
     - target: {fileID: 5644973963015420605, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: subEntryPrioritySchemaVersion
@@ -2925,7 +2959,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 5985673546419434413, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 3
+      value: 4
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

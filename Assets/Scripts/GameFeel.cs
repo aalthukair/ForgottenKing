@@ -57,6 +57,26 @@ public static class GameFeel
             FXKit.CritBurst(victim.transform.position);
         }
     }
+
+    /// <summary>
+    /// "A blow just landed, here, from this side." Everything that sells the contact
+    /// point rather than the victim as a whole: debris off the body, the brief flash,
+    /// and the small jolt of the struck thing.
+    /// </summary>
+    public static void HitAt(GameObject victim, Vector3 contact, int dir, bool critical)
+    {
+        Impact(victim, critical);
+
+        // Debris takes the victim's element colour, so what flies off a fire enemy
+        // reads differently from what flies off an ice one. Falls back to a warm
+        // neutral for anything that is not an elemental enemy.
+        Color element = new Color(1f, 0.92f, 0.78f, 1f);
+        Enemy e = victim != null ? victim.GetComponent<Enemy>() : null;
+        if (e != null && e.element != Element.None) element = ElementColors.Of(e.element);
+
+        FXKit.HitImpact(contact, dir, element, critical);
+        if (e != null) e.HitJolt(dir, critical);
+    }
 }
 
 /// <summary>
@@ -82,7 +102,19 @@ public static class TimeWarpFX
 
     public static void OnBlink(Vector3 from, Vector3 to)
     {
+        OnBlink(from, to, null);
+    }
+
+    /// <summary>
+    /// <paramref name="who"/> is the renderer that just left: its current sprite is
+    /// copied into the smoky afterimage left at the old position.
+    /// </summary>
+    public static void OnBlink(Vector3 from, Vector3 to, SpriteRenderer who)
+    {
         GameFeel.Shake(0.06f);
-        FXKit.Blink(from, to);
+        FXKit.BlinkTrail(from, to,
+                         who != null ? who.sprite : null,
+                         who != null ? who.transform.lossyScale : Vector3.one,
+                         who != null && who.flipX);
     }
 }

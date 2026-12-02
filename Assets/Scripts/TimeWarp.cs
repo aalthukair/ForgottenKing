@@ -233,7 +233,7 @@ public class TimeWarp : MonoBehaviour
             Vector3 dest = canLandBehind ? behindDest : frontDest;
 
             Vector3 from = transform.position;
-            TimeWarpFX.OnBlink(from, dest);
+            TimeWarpFX.OnBlink(from, dest, GetComponentInChildren<SpriteRenderer>());
             if (audioFX != null) audioFX.PlayWarpExecutionZip();
 
             float t = 0f;

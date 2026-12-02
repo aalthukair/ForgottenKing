@@ -240,7 +240,8 @@ public class PlayerCombat : MonoBehaviour, IDamageable
         comboIndex = (comboIndex + 1) % Mathf.Max(1, comboLength);
 
         int dir = controller != null ? controller.Facing : 1;
-        FXKit.Swipe(transform.position + new Vector3(dir * 1.3f, -1.6f, 0f), dir);
+        // No particles on the swing itself - the impact FX fire off the enemy that is
+        // actually struck (see GameFeel.HitAt), which is where the weight belongs.
         if (audioFX != null) audioFX.PlayAttackSwing(currentSwing);
 
         if (controller != null) controller.IsAttacking = true;

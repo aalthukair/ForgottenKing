@@ -26,6 +26,12 @@ public class Enemy : MonoBehaviour, IDamageable
     [Range(0f, 1f)] public float knockbackResistance = 0.7f;
     [Tooltip("Seconds of hit-stun before acting again.")]
     public float hitStunTime = 0.25f;
+    [Tooltip("Sideways shudder on being hit, in local units. Deliberately tiny.")]
+    public float hitJoltAmount = 0.035f;
+    [Tooltip("Shudder on a critical.")]
+    public float hitJoltCrit = 0.06f;
+    [Tooltip("Seconds the shudder lasts. Keep it to a few frames.")]
+    public float hitJoltTime = 0.09f;
     [Tooltip("Horizontal speed bled per second, so knockback settles.")]
     public float groundDamping = 12f;
 
@@ -88,6 +94,14 @@ public class Enemy : MonoBehaviour, IDamageable
 
     Rigidbody rb;
     BoxCollider box;
+
+    // ---- hit jolt ----
+    // A very short visual-only shudder on the frame a blow lands. Written in LateUpdate
+    // and overwritten by the Rigidbody next frame, so it never fights physics.
+    float joltTimer, joltDuration, joltAmount;
+    int joltDir;
+    Vector3 joltOffset;
+    Vector3 joltAppliedPos;
     Animator anim;
     SpriteRenderer sr;
     SpriteFlash flash;
@@ -263,6 +277,44 @@ public class Enemy : MonoBehaviour, IDamageable
         }
     }
 
+    /// <summary>
+    /// Kick off the hit shudder. Tiny and brief by design - it should register as weight
+    /// behind the blow, not as the enemy being thrown about.
+    /// </summary>
+    public void HitJolt(int dir, bool critical)
+    {
+        joltDir = dir >= 0 ? 1 : -1;
+        joltAmount = (critical ? hitJoltCrit : hitJoltAmount) * Mathf.Max(0.01f, transform.localScale.x);
+        joltDuration = critical ? hitJoltTime * 1.35f : hitJoltTime;
+        joltTimer = joltDuration;
+    }
+
+    void LateUpdate()
+    {
+        // Take our own offset back off before doing anything else, but ONLY if nothing
+        // else moved the transform since we applied it. With interpolation on, physics
+        // rewrites the pose every frame and our offset is already gone; with it off, the
+        // pose only changes on physics steps and the offset would otherwise accumulate.
+        // Comparing against what we left behind covers both without guessing.
+        if (joltOffset != Vector3.zero)
+        {
+            if ((transform.position - joltAppliedPos).sqrMagnitude < 1e-8f)
+                transform.position -= joltOffset;
+            joltOffset = Vector3.zero;
+        }
+
+        if (joltTimer <= 0f) return;
+
+        joltTimer -= Time.unscaledDeltaTime;
+        float u = Mathf.Clamp01(joltTimer / Mathf.Max(joltDuration, 0.0001f));
+        // Several oscillations across a very short window, shrinking as it goes, so it
+        // buzzes and settles rather than swinging.
+        float phase = Mathf.Sin(u * Mathf.PI * 7f);
+        joltOffset = new Vector3(phase * joltAmount * u * joltDir, 0f, 0f);
+        transform.position += joltOffset;
+        joltAppliedPos = transform.position;
+    }
+
     void FixedUpdate()
     {
         if (dead)
@@ -333,10 +385,17 @@ public class Enemy : MonoBehaviour, IDamageable
 
         bool triggeredPush = pushDefense != null && pushDefense.ProcessHit(info, ref health);
 
-        GameFeel.Impact(gameObject, info.isCritical);
-
         // Face the blow, so a hit from behind turns the enemy around.
         int push = info.PushDirection(transform.position);
+
+        // Impact reads from the contact point on the body, not the enemy's origin.
+        var bounds = box != null ? box.bounds : new Bounds(transform.position, Vector3.one);
+        Vector3 contact = new Vector3(
+            bounds.center.x - push * bounds.extents.x * 0.6f,
+            bounds.center.y + bounds.extents.y * 0.12f,
+            bounds.center.z);
+        GameFeel.HitAt(gameObject, contact, push, info.isCritical);
+
         facing = -push;
         ApplyFacing();
 

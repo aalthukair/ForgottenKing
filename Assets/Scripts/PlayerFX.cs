@@ -79,8 +79,12 @@ public class PlayerFX : MonoBehaviour
             dustTimer -= Time.unscaledDeltaTime;
             if (dustTimer <= 0f)
             {
-                dustTimer = skidding ? runDustInterval * 0.5f : runDustInterval;
-                FXKit.RunDust(Feet(), vx >= 0f ? 1 : -1);
+                dustTimer = skidding ? runDustInterval * 0.45f : runDustInterval;
+                int moveDir = vx >= 0f ? 1 : -1;
+                // A slide drags a low sheet of dust behind the boots; a run just kicks
+                // up the usual smoke puff.
+                if (skidding) FXKit.SlideDust(Feet(), moveDir);
+                else FXKit.RunDust(Feet(), moveDir);
             }
         }
         else dustTimer = 0f;

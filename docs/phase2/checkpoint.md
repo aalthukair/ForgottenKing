@@ -25,15 +25,21 @@ back into the next engagement, so the combat economy is closed.
 - **Fail:** player health reaches 0 → death state latches, control is locked and the
   death animation plays. Player has 100 HP with a 0.45 s invulnerability window after
   each hit so a group cannot stun-lock.
-- **Win:** all spawned enemies are killed. `SpawnController.AliveEnemyCount` tracks
-  this live and prunes destroyed bodies.
+- **Win:** clearing every spawned enemy ends the round. `SpawnController` runs a round
+  state machine — Idle, Intermission, Victory, GameOver — with `AliveEnemyCount` tracked
+  live, an intermission countdown between rounds, and an `OnGameOver` event.
+- **Presentation:** `RoundUI` shows the round number and remaining enemy counter, plus
+  centre-screen banners for round start, round clear, intermission, victory and game over.
 
 ### Known limitations
-- **No end-state screens.** Win and fail are both game-state conditions; there is no
-  victory/defeat UI or restart flow on top of them.
+- **Rounds are endless by default.** `maxRounds` is 0, so the Victory state is reachable
+  but no finite round target currently triggers it.
 - **Element abilities are framework only.** The five elements are tracked, banked and
   displayed, but banking an element does not yet grant a power.
 - **Level design needs to be completed**
+- **Part of the enemy roster has no AI yet.** Five further enemies (Bat, Rat, Mimic,
+  NightBorne, Bringer of Death) are built as prefabs with animation, colliders and
+  attack hitboxes, but ship without behaviour scripts pending their AI pass.
 
 ---
 
@@ -89,8 +95,15 @@ but the character will not turn mid-swing.
 - **`EnemyPush`** is a defensive self-save: after a set number of hits the enemy shoves
   the player away, so the player cannot trivially corner-lock a target.
 
-Two enemy types ship (Martial Hero soldier, Slime), differing by animator, sprites and
-Inspector values — the behaviour code is shared.
+Navigation runs on the **A\* Pathfinding Project**. `EnemyAI` uses a custom
+`ITraversalProvider` that penalises graph nodes already claimed by another enemy's
+route, so when two paths overlap beyond a threshold one enemy reroutes — groups spread
+out instead of filing down a single line. `PlatformEntries` lets a designer author
+entry points, ordered approach waypoints and cross-platform links per platform.
+
+Seven enemy types ship (Martial Hero soldier, Slime, Bat, Rat, Mimic, NightBorne,
+Bringer of Death), differing by animator, sprites and Inspector values — the behaviour
+code is shared. The latter five are built and animated but await their AI pass.
 
 ### Combat
 Damage flows through a single `DamageInfo` struct and `IDamageable` interface, carrying
@@ -129,7 +142,7 @@ unscaled time.
 - **Camera:** `CameraFollow` pans on X/Y only, never rotates, with a dead zone and
   velocity look-ahead so the player sits off dead-centre. Screen shake is centred and
   magnitude-capped, built from two incommensurate sines with exponential decay.
-- **Animation:** 48 clips across 3 animator controllers (player, soldier, slime),
+- **Animation:** 90+ clips across 8 animator controllers (player plus seven enemies),
   including per-animation collider and hitbox curves.
 
 ---
@@ -209,11 +222,11 @@ stress test, since spawn counts scale per round.
 1. **Collider authoring (high).** The physics collider is currently animated per clip.
    Moving to one stable body collider, with attack volumes kept as separate animated
    triggers, will make character-vs-world response fully deterministic.
-2. **Round progression and end states (high).** Advance rounds off
-   `AliveEnemyCount`, and add victory/defeat presentation and restart.
+2. **Behaviour for the new enemies (high).** Five prefabs are built and animated but
+   have no AI; the flying types need their own movement model.
 3. **Audio mixing (medium).** Route SFX through AudioMixer groups and add a music bed.
-4. **AI pathing (medium).** Move enemy navigation onto the already-imported A\* graph
-   for more reliable traversal of complex geometry.
+4. **Level design (medium).** Finish the arena layout and author platform entry data
+   for the new geometry.
 
 ---
 
@@ -228,7 +241,9 @@ runnable state.
 ### Completed this phase
 - Player controller: run, jump, dash/roll, crouch/slide, wall jump
 - Deterministic collision, ground detection and hit detection
-- Standardised enemy with two types, state-driven AI, flank coordination and defensive push
+- Standardised enemy with seven types, A\*-based AI, flank coordination and defensive push
+- Menu, settings with rebindable controls, and save/continue persistence
+- Round system with intermission, victory and game-over states plus its HUD
 - Melee combo system with animation-driven hitboxes, damage, stun and knockback
 - Time-warp slow, mark and teleport-ambush execution
 - Element absorption and the element wheel UI
@@ -238,11 +253,11 @@ runnable state.
 - 91 integrated SFX across player and enemy, plus a procedural SFX synthesiser
 
 ### Carry-over to Phase 3
-- Multi-round progression and win/fail presentation
+- AI for the five newly built enemy types
 - Element abilities (the tracking framework is already in place)
 - Stable body collider refactor
 - Music and audio mixing
-- A\* integration for enemy navigation
+- Finish level design and platform entry authoring
 
 ### Phase 3 readiness
 - Core loop is closed and repeatable — the foundation to build progression on top of.
