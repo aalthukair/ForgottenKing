@@ -9,6 +9,11 @@ using UnityEngine;
 /// which the player can absorb that element; once the window closes the body disappears.
 /// Nothing consumes the element yet beyond counting it - that is the framework for later.
 /// </summary>
+public interface IEnemyPushReceiver
+{
+    void OnDefensivePushTriggered();
+}
+
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(BoxCollider))]
 public class Enemy : MonoBehaviour, IDamageable
@@ -145,8 +150,23 @@ public class Enemy : MonoBehaviour, IDamageable
 
     // --- IDamageable ---
     public bool IsDead => dead;
+    public bool IsUntargetable { get; private set; }
     public Transform Transform => transform;
     public int Facing => facing;
+
+    /// <summary>
+    /// Marks this enemy as temporarily untargetable (e.g. while burrowed underground),
+    /// clearing any active Time-Warp mark and ignoring incoming hits until cleared.
+    /// </summary>
+    public void SetUntargetable(bool untargetable)
+    {
+        IsUntargetable = untargetable;
+        if (untargetable)
+        {
+            if (marked) SetMarked(false);
+            if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+        }
+    }
 
     /// <summary>True while the corpse can still be absorbed.</summary>
     public bool CanAbsorb => dead && deadTimer >= deathAnimTime && deadTimer < deathAnimTime + absorbWindow;
@@ -338,6 +358,7 @@ public class Enemy : MonoBehaviour, IDamageable
     /// <summary>Flag this enemy for a critical. Set during a time warp, spent on the next blow.</summary>
     public void SetMarked(bool on)
     {
+        if (on && (dead || IsUntargetable)) on = false;
         marked = on;
         if (flash != null) flash.SetMarked(on);
         EnsureMarker();
@@ -364,7 +385,7 @@ public class Enemy : MonoBehaviour, IDamageable
 
     public void TakeDamage(DamageInfo info)
     {
-        if (dead) return;
+        if (dead || IsUntargetable) return;
 
         // A time-warp mark is spent on the next hit that lands, turning it into an ambush.
         bool markCrit = marked;
@@ -405,8 +426,8 @@ public class Enemy : MonoBehaviour, IDamageable
             var v = rb.linearVelocity;
             v.x = 0f;
             rb.linearVelocity = v;
-            var ai = GetComponent<EnemyAI>();
-            if (ai != null) ai.OnDefensivePushTriggered();
+            var pushReceiver = GetComponent<IEnemyPushReceiver>();
+            if (pushReceiver != null) pushReceiver.OnDefensivePushTriggered();
         }
         else
         {
@@ -435,6 +456,7 @@ public class Enemy : MonoBehaviour, IDamageable
     void Die()
     {
         dead = true;
+        IsUntargetable = false;
         deadTimer = 0f;
         attackTimer = 0f;
         StopAttackPulse();

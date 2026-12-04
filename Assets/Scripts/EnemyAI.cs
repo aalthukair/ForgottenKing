@@ -16,7 +16,7 @@ using Pathfinding;
 [RequireComponent(typeof(Enemy))]
 [RequireComponent(typeof(Rigidbody))]
 [RequireComponent(typeof(BoxCollider))]
-public class EnemyAI : MonoBehaviour
+public class EnemyAI : MonoBehaviour, IEnemyPushReceiver
 {
     [Header("Target & Reversed Path Following")]
     [Tooltip("Which directional targets on the player this enemy can be assigned to (Enemy 1 = Horizontal: Left or Right).")]
@@ -146,6 +146,7 @@ public class EnemyAI : MonoBehaviour
     public int ActiveEntryStepIndex => activeEntryStepIndex;
     public bool IsFollowingDetourPlatform => isFollowingDetourPlatform;
     public float FeetY => box != null ? box.bounds.min.y : transform.position.y;
+    public Bounds WorldHitboxBounds => box != null ? box.bounds : new Bounds(transform.position + Vector3.up * 0.9f, new Vector3(1.0f, 1.8f, 1.0f));
     public bool IsActiveForCoordination => enabled && gameObject.activeInHierarchy && enemy != null && !enemy.IsDead;
     public bool IsAttackingOrStunned => enemy != null && (enemy.IsAttacking || enemy.IsStunned);
     public Vector3 AssignedPlayerTargetPosition =>
@@ -266,6 +267,11 @@ public class EnemyAI : MonoBehaviour
         return pe != null && completedPlatformEntries.Contains(pe);
     }
 
+    public void ClearCompletedPlatformEntry(PlatformEntries pe)
+    {
+        if (pe != null) completedPlatformEntries.Remove(pe);
+    }
+
     /// <summary>
     /// Sets Priority 1 in the target queue: one of the 4 directional player target points (Left, Right, Top, Down).
     /// </summary>
@@ -321,19 +327,15 @@ public class EnemyAI : MonoBehaviour
         assignedEntryPath.Clear();
         stepAstarWaypoints.Clear();
 
-        // Enforce maximum of 2 platform entries per path
-        int cappedCount = Mathf.Min(2, reversedSteps.Count);
-        int startSourceOffset = reversedSteps.Count - cappedCount;
-        for (int i = 0; i < cappedCount; i++)
+        for (int i = 0; i < reversedSteps.Count; i++)
         {
-            int srcIdx = startSourceOffset + i;
-            if (reversedSteps[srcIdx].target == null) continue;
+            if (reversedSteps[i].target == null) continue;
 
-            assignedEntryPath.Add(reversedSteps[srcIdx]);
+            assignedEntryPath.Add(reversedSteps[i]);
             var wpCopy = new List<Vector3>();
-            if (reversedStepPaths != null && srcIdx < reversedStepPaths.Count && reversedStepPaths[srcIdx] != null)
+            if (reversedStepPaths != null && i < reversedStepPaths.Count && reversedStepPaths[i] != null)
             {
-                wpCopy.AddRange(reversedStepPaths[srcIdx]);
+                wpCopy.AddRange(reversedStepPaths[i]);
             }
             stepAstarWaypoints.Add(wpCopy);
         }
@@ -518,46 +520,39 @@ public class EnemyAI : MonoBehaviour
 
     /// <summary>
     /// Rebuilds the priority target queue:
-    /// - Only maintains a platform entry path if it belongs to the platform the player is currently on AND
-    ///   the enemy is on a DIFFERENT platform than the player.
-    /// - If the enemy is on the SAME platform as the player (or if an entry belonged to any other platform),
-    ///   the entry path is cleared and the enemy immediately targets the player.
+    /// - Maintains the assigned platform entry sequence at Priority 0 (even when on the same platform as the player!)
+    ///   until the line from the player to the active main entries crosses this enemy's hitbox before reaching the entry
+    ///   (or the enemy finishes the final main entry step).
     /// </summary>
     void RebuildPriorityQueueAndApplyTarget(bool forceRepathIfChanged)
     {
         priorityTargetQueue.Clear();
 
         var coordinator = EnemyFlankCoordinator.Instance;
-        bool onDifferentPlatform = coordinator != null && coordinator.IsEnemyOnDifferentPlatform(this);
         PlatformEntries playerCurrentPlatform = coordinator != null ? coordinator.PlayerCurrentPlatformEntries : null;
+        bool targetPlayerDirectly = coordinator != null && coordinator.ShouldEnemyTargetPlayerDirectly(this);
 
         bool shouldQueuePlatformEntry;
 
         if (isFollowingDetourPlatform && currentAssignedPlatform != null)
         {
-            // Keep the flanking detour platform queued at Priority 0 even if currently on the player's platform
             SyncActiveEntryTargetFromPath();
             shouldQueuePlatformEntry = assignedPlatformEntryTarget != null;
         }
         else
         {
-            // Remove any queued platform entry that is not the platform the player is currently on,
-            // or if the enemy is already on the same platform as the player.
-            if (!onDifferentPlatform || currentAssignedPlatform == null || currentAssignedPlatform != playerCurrentPlatform)
+            if (targetPlayerDirectly ||
+                currentAssignedPlatform == null ||
+                (playerCurrentPlatform != null && currentAssignedPlatform != playerCurrentPlatform))
             {
                 ClearAssignedEntryPath();
+                shouldQueuePlatformEntry = false;
             }
             else
             {
                 SyncActiveEntryTargetFromPath();
+                shouldQueuePlatformEntry = assignedPlatformEntryTarget != null;
             }
-
-            shouldQueuePlatformEntry =
-                onDifferentPlatform &&
-                assignedPlatformEntryTarget != null &&
-                currentAssignedPlatform != null &&
-                currentAssignedPlatform == playerCurrentPlatform &&
-                !completedPlatformEntries.Contains(currentAssignedPlatform);
         }
 
         if (shouldQueuePlatformEntry)
@@ -610,29 +605,43 @@ public class EnemyAI : MonoBehaviour
                 completedPlatformEntries.Clear();
                 EnemyFlankCoordinator.Instance.NotifyEnemyPlatformStateChanged(this);
             }
-            // If we landed on an intermediate linked platform along our current path,
-            // advance past already-traversed steps on that platform while preserving our distinct K-shortest route.
+            // If we landed on an intermediate or destination linked platform along our current path,
+            // advance past already-traversed steps on that platform while preserving our distinct entry sequence.
             else if (!isFollowingDetourPlatform &&
                 landedPlatform != null &&
                 currentAssignedPlatform != null &&
-                landedPlatform != currentAssignedPlatform &&
                 currentAssignedEntryIndex >= 0 &&
                 IsPlatformInRemainingPath(landedPlatform))
             {
-                int nextIdx = activeEntryStepIndex;
-                while (nextIdx < assignedEntryPath.Count && assignedEntryPath[nextIdx].ownerPlatform != landedPlatform)
+                if (EnemyFlankCoordinator.Instance != null &&
+                    EnemyFlankCoordinator.Instance.ShouldEnemyTargetPlayerDirectly(this))
                 {
-                    nextIdx++;
+                    ClearAssignedEntryPath();
                 }
-                while (nextIdx + 1 < assignedEntryPath.Count && assignedEntryPath[nextIdx + 1].ownerPlatform == landedPlatform)
+                else if (landedPlatform != currentAssignedPlatform)
                 {
-                    nextIdx++;
+                    int nextIdx = activeEntryStepIndex;
+                    while (nextIdx < assignedEntryPath.Count && assignedEntryPath[nextIdx].ownerPlatform != landedPlatform)
+                    {
+                        nextIdx++;
+                    }
+                    while (nextIdx + 1 < assignedEntryPath.Count && assignedEntryPath[nextIdx + 1].ownerPlatform == landedPlatform)
+                    {
+                        nextIdx++;
+                    }
+                    if (nextIdx < assignedEntryPath.Count)
+                    {
+                        activeEntryStepIndex = nextIdx;
+                        activeStepWaypointIndex = 0;
+                    }
+                    SyncActiveEntryTargetFromPath();
                 }
-                if (nextIdx < assignedEntryPath.Count)
+                else
                 {
-                    activeEntryStepIndex = nextIdx;
+                    // Landed on the player's platform outside the trunk line (or starting an overpass from it):
+                    // keep current progress along the assigned entry sequence.
+                    SyncActiveEntryTargetFromPath();
                 }
-                SyncActiveEntryTargetFromPath();
             }
             // If we are following a detour and landed on an intermediate linked branch, re-resolve from here.
             else if (isFollowingDetourPlatform &&
@@ -1116,8 +1125,10 @@ public class EnemyAI : MonoBehaviour
             float distToWp = Vector2.Distance(myPos, wp);
             float wpToLandmark = Vector2.Distance(wp, fallbackLandmarkPos);
 
-            // Advance when within reach threshold OR if the enemy has already progressed closer to the landmark than this waypoint
-            if (distToWp <= reachDist || wpToLandmark > distToLandmark + 0.35f)
+            // Advance when within reach threshold OR when this waypoint is not closer to the landmark than the enemy
+            // already is (i.e. it lies behind us). Without this, a route refresh that resets the waypoint index makes
+            // the enemy walk back to an already-passed entry and oscillate at platform edges.
+            if (distToWp <= reachDist || wpToLandmark >= distToLandmark - 0.05f)
             {
                 activeStepWaypointIndex++;
             }

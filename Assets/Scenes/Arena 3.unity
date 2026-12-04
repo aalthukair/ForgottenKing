@@ -3004,6 +3004,8 @@ MonoBehaviour:
   enemyPrefabs:
   - {fileID: 3188622148516605112, guid: 67f5b5b2abdd3bc4c9019ecd23a46c49, type: 3}
   - {fileID: 3188622148516605112, guid: c1000000000000000000000000000010, type: 3}
+  - {fileID: 5989832489640768464, guid: d0119a27581821247bea2e7c55cda83d, type: 3}
+  - {fileID: 542060113793637096, guid: 96f26f017bf734247bbe2756102a72f6, type: 3}
   spawnOnStart: 1
   firstRoundCount: 1
   enemiesAddedPerRound: 2

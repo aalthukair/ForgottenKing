@@ -825,6 +825,206 @@ public class PlatformEntries : MonoBehaviour
     }
 
     /// <summary>
+    /// Enumerates all distinct, loopless outward entry sequences starting at <c>(this, mainEntryIndex)</c>
+    /// across the <see cref="PlatformEntries"/> graph so the player can distribute enemies evenly across
+    /// every available route/sequence of entries (not just a single shortest chain).
+    /// Each returned sequence is ordered outward from the player: <c>[MainEntry_on_this, Step_1, ..., TerminalStep]</c>.
+    /// </summary>
+    public void EnumerateOutwardEntrySequences(
+        int mainEntryIndex,
+        int maxSequences,
+        int maxDepth,
+        List<List<EntryWaypointStep>> outSequences)
+    {
+        if (outSequences == null) return;
+        outSequences.Clear();
+
+        if (entries == null || mainEntryIndex < 0 || mainEntryIndex >= entries.Count) return;
+        Transform rootEntryTf = entries[mainEntryIndex];
+        if (rootEntryTf == null) return;
+
+        EnsureRegistryPopulated(false);
+
+        int cappedMaxSeq = Mathf.Max(1, maxSequences);
+        int cappedMaxDepth = Mathf.Clamp(maxDepth, 1, 12);
+
+        var rootStep = new EntryWaypointStep
+        {
+            target = rootEntryTf,
+            ownerPlatform = this,
+            isPlatformMainEntry = true
+        };
+
+        var currentChain = new List<EntryWaypointStep>(cappedMaxDepth) { rootStep };
+        var visitedTransforms = new HashSet<Transform> { rootEntryTf };
+        var collected = new List<(List<EntryWaypointStep> steps, float length)>();
+
+        // Sequence 0: the 1-entry route [MainEntry] itself
+        collected.Add((new List<EntryWaypointStep> { rootStep }, 0f));
+
+        if (cappedMaxDepth > 1)
+        {
+            ExpandOutwardSequencesRecursive(
+                this,
+                this,
+                mainEntryIndex,
+                false,
+                false,
+                0f,
+                cappedMaxDepth,
+                cappedMaxSeq * 3,
+                currentChain,
+                visitedTransforms,
+                collected);
+        }
+
+        collected.Sort((a, b) =>
+        {
+            int lenCmp = a.length.CompareTo(b.length);
+            return lenCmp != 0 ? lenCmp : a.steps.Count.CompareTo(b.steps.Count);
+        });
+
+        int take = Mathf.Min(cappedMaxSeq, collected.Count);
+        for (int i = 0; i < take; i++)
+        {
+            outSequences.Add(collected[i].steps);
+        }
+    }
+
+    static void ExpandOutwardSequencesRecursive(
+        PlatformEntries rootPlatform,
+        PlatformEntries currPe,
+        int currEntryIdx,
+        bool hasLeftRootPlatform,
+        bool justWalkedSamePlatform,
+        float currentLength,
+        int maxDepth,
+        int maxRawCollect,
+        List<EntryWaypointStep> currentChain,
+        HashSet<Transform> visitedTransforms,
+        List<(List<EntryWaypointStep> steps, float length)> collected)
+    {
+        if (collected.Count >= maxRawCollect || currentChain.Count >= maxDepth)
+            return;
+        if (currPe == null || currPe.entries == null || currEntryIdx < 0 || currEntryIdx >= currPe.entries.Count)
+            return;
+
+        Transform currTf = currPe.entries[currEntryIdx];
+        if (currTf == null) return;
+        Vector3 currPos = currTf.position;
+
+        var candidates = new List<EntryWaypointStep>();
+        currPe.CollectOneHopApproachCandidates(currEntryIdx, candidates);
+
+        // On intermediate platforms (not the player's own platform), also allow at most one consecutive
+        // intra-platform walk between entries on that same platform (e.g. upperPlatform.Entry_0 -> upperPlatform.Entry_1).
+        if (currPe != rootPlatform && !justWalkedSamePlatform && currPe.entries != null)
+        {
+            for (int k = 0; k < currPe.entries.Count; k++)
+            {
+                if (k == currEntryIdx || currPe.entries[k] == null) continue;
+                Transform siblingTf = currPe.entries[k];
+                bool alreadyListed = false;
+                for (int c = 0; c < candidates.Count; c++)
+                {
+                    if (candidates[c].target == siblingTf)
+                    {
+                        alreadyListed = true;
+                        break;
+                    }
+                }
+                if (!alreadyListed)
+                {
+                    candidates.Add(new EntryWaypointStep
+                    {
+                        target = siblingTf,
+                        ownerPlatform = currPe,
+                        isPlatformMainEntry = true
+                    });
+                }
+            }
+        }
+
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (collected.Count >= maxRawCollect) break;
+
+            EntryWaypointStep cand = candidates[i];
+            if (cand.target == null || visitedTransforms.Contains(cand.target))
+                continue;
+
+            bool candIsRootMainEntry =
+                cand.ownerPlatform == rootPlatform &&
+                cand.isPlatformMainEntry;
+
+            // Never hop directly from one main entry of rootPlatform to another without first traversing an intermediate platform
+            if (candIsRootMainEntry && !hasLeftRootPlatform)
+                continue;
+
+            float stepDist = Vector2.Distance(currPos, cand.target.position);
+            float nextLen = currentLength + stepDist;
+
+            visitedTransforms.Add(cand.target);
+            currentChain.Add(cand);
+
+            if (!ContainsIdenticalSequence(collected, currentChain))
+            {
+                collected.Add((new List<EntryWaypointStep>(currentChain), nextLen));
+            }
+
+            // Continue expanding only if:
+            // - We haven't returned to rootPlatform as an overpass endpoint, AND
+            // - cand is a main entry on an intermediate platform (local SubEntries are terminal approach points).
+            if (!candIsRootMainEntry &&
+                cand.isPlatformMainEntry &&
+                cand.ownerPlatform != null &&
+                cand.ownerPlatform.TryGetEntryIndex(cand.target, out int nextEntryIdx))
+            {
+                bool nextLeftRoot = hasLeftRootPlatform || cand.ownerPlatform != rootPlatform;
+                bool nextSamePlatWalk = cand.ownerPlatform == currPe;
+
+                ExpandOutwardSequencesRecursive(
+                    rootPlatform,
+                    cand.ownerPlatform,
+                    nextEntryIdx,
+                    nextLeftRoot,
+                    nextSamePlatWalk,
+                    nextLen,
+                    maxDepth,
+                    maxRawCollect,
+                    currentChain,
+                    visitedTransforms,
+                    collected);
+            }
+
+            currentChain.RemoveAt(currentChain.Count - 1);
+            visitedTransforms.Remove(cand.target);
+        }
+    }
+
+    static bool ContainsIdenticalSequence(
+        List<(List<EntryWaypointStep> steps, float length)> list,
+        List<EntryWaypointStep> candidate)
+    {
+        for (int i = 0; i < list.Count; i++)
+        {
+            var existing = list[i].steps;
+            if (existing.Count != candidate.Count) continue;
+            bool match = true;
+            for (int j = 0; j < existing.Count; j++)
+            {
+                if (existing[j].target != candidate[j].target)
+                {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
     /// Determines whether <paramref name="link"/> points to another platform's entry
     /// (either via <see cref="SubEntryLink.linkedPlatform"/> or by dragging another platform's Entry_i into <see cref="SubEntryLink.waypoint"/>).
     /// </summary>

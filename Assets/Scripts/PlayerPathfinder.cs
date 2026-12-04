@@ -4,21 +4,19 @@ using Pathfinding;
 
 /// <summary>
 /// Player-originated pathfinding component:
-/// 1. Starts from the Player and computes A* (<see cref="ABPath"/>) trunk paths to at most 2 nearest main entries
-///    on the platform the player is currently standing on (preferring 1 Left + 1 Right entry).
-/// 2. Extends each path through at most 1 additional platform entry / sub-entry (hard cap: max 2 platform entries per path)
-///    and onward via <see cref="ABPath"/> to each assigned off-platform enemy.
-/// 3. Draws the outward paths from the Player in Scene/Game Gizmos, and reverses both the entry chain and A* vector/node
-///    paths so assigned <see cref="EnemyAI"/> units traverse them toward the player.
+/// 1. Starts from the Player and computes A* (<see cref="ABPath"/>) trunk paths to the 1 or 2 nearest flanking
+///    main entries on the platform the player is currently standing on.
+/// 2. Expands all distinct loopless outward entry sequences across the <see cref="PlatformEntries"/> graph from each
+///    active main entry, caching A* segments along every entry-to-entry graph edge and to each assigned enemy.
+/// 3. Distributes enemies evenly BOTH across the 2 active main entries AND across the available entry sequences
+///    under each main entry (<c>|count_i - count_j| &lt;= 1</c>).
+/// 4. Evaluates whether the line from the player to the active main entries crosses an enemy's hitbox before reaching
+///    the entry (allowing only those enemies to engage the player directly).
+/// 5. Draws color-coded outward paths in Scene/Game Gizmos and pushes reversed A* + entry sequences to <see cref="EnemyAI"/>.
 /// </summary>
 [AddComponentMenu("ForgottenKing/Player Pathfinder")]
 public class PlayerPathfinder : MonoBehaviour
 {
-    /// <summary>
-    /// Traversal provider for player trunk ABPaths that prevents a path starting on one side of the player
-    /// from cutting across the player's hitbox to reach an entry on the opposite side, while exempting nodes
-    /// immediately around the start point so the search is never trapped.
-    /// </summary>
     class PlayerOriginTraversalProvider : ITraversalProvider
     {
         bool active;
@@ -31,11 +29,6 @@ public class PlayerPathfinder : MonoBehaviour
             blockedBounds = playerBounds;
             blockedBounds.Expand(new Vector3(0.08f, 0f, 0.5f));
             allowedOrigin = startOrigin;
-        }
-
-        public void Clear()
-        {
-            active = false;
         }
 
         public bool CanTraverse(Path path, GraphNode node)
@@ -82,22 +75,22 @@ public class PlayerPathfinder : MonoBehaviour
     }
 
     /// <summary>
-    /// Snapshot of a single outward path drawn from the Player to an assigned Enemy,
-    /// along with the reversed entry + A* waypoint data pushed to that <see cref="EnemyAI"/>.
+    /// Snapshot of a single outward path drawn from the Player through an entry sequence to an assigned Enemy,
+    /// along with the reversed entry sequence + A* waypoint data pushed to that <see cref="EnemyAI"/>.
     /// </summary>
     public class PlayerAssignedEnemyRoute
     {
         public EnemyAI enemy;
         public PlatformEntries playerPlatform;
-        public int mainEntrySlotOrder; // 0 or 1 among the player's 2 active main entries
+        public int mainEntrySlotOrder; // 0 or 1 among the player's active main entries
         public int mainEntryIndex;
+        public int sequenceIndex;      // Index of the chosen outward sequence under mainEntryIndex
         public Transform mainEntryTransform;
-        public bool hasSecondEntry;
-        public PlatformEntries.EntryWaypointStep secondEntryStep;
 
+        public readonly List<PlatformEntries.EntryWaypointStep> forwardEntrySteps = new List<PlatformEntries.EntryWaypointStep>();
         public readonly List<Vector3> forwardVectorPath = new List<Vector3>();
-        public readonly List<PlatformEntries.EntryWaypointStep> reversedEntrySteps = new List<PlatformEntries.EntryWaypointStep>(2);
-        public readonly List<List<Vector3>> reversedStepVectorPaths = new List<List<Vector3>>(2);
+        public readonly List<PlatformEntries.EntryWaypointStep> reversedEntrySteps = new List<PlatformEntries.EntryWaypointStep>();
+        public readonly List<List<Vector3>> reversedStepVectorPaths = new List<List<Vector3>>();
         public readonly List<Vector3> reversedFinalApproachVectorPath = new List<Vector3>();
         public readonly List<Vector3> fullReversedVectorPath = new List<Vector3>();
         public readonly List<GraphNode> fullReversedNodePath = new List<GraphNode>();
@@ -105,13 +98,17 @@ public class PlayerPathfinder : MonoBehaviour
     }
 
     [Header("Player Path Limits")]
-    [Tooltip("Maximum number of nearest main entries on the player's current platform used to originate paths.")]
+    [Tooltip("Maximum number of nearest main entries on the player's current platform used to originate paths (1 or 2).")]
     [Range(1, 2)]
     public int maxMainEntries = 2;
 
-    [Tooltip("Maximum total platform entries allowed on any single path from the player to an enemy (MainEntry + at most 1 linked/sub-entry = 2).")]
-    [Range(1, 2)]
-    public int maxEntriesPerPath = 2;
+    [Tooltip("Maximum distinct outward entry sequences enumerated per main entry across the PlatformEntries graph.")]
+    [Range(2, 32)]
+    public int maxSequencesPerMainEntry = 24;
+
+    [Tooltip("Maximum number of platform entry steps allowed in a single loopless outward sequence.")]
+    [Range(2, 12)]
+    public int maxSequenceDepth = 8;
 
     [Header("A* Segment Refresh")]
     [Tooltip("Minimum seconds between A* segment recalculations when endpoints move continuously.")]
@@ -123,7 +120,7 @@ public class PlayerPathfinder : MonoBehaviour
     public float endpointMoveThreshold = 0.45f;
 
     [Header("Gizmos")]
-    [Tooltip("Draw all active outward paths from the Player through the 2 nearest platform entries to assigned enemies.")]
+    [Tooltip("Draw all active outward paths from the Player through the entries graph to assigned enemies.")]
     public bool drawPlayerPathsGizmos = true;
     public Color mainEntryZeroColor = new Color(0.15f, 0.95f, 1.0f, 0.95f);
     public Color mainEntryOneColor = new Color(1.0f, 0.72f, 0.15f, 0.95f);
@@ -133,11 +130,11 @@ public class PlayerPathfinder : MonoBehaviour
     PlayerTargetPoints targetPoints;
 
     readonly Dictionary<int, SegmentPathRecord> trunkSegments = new Dictionary<int, SegmentPathRecord>();
-    readonly Dictionary<(int mainEntryIdx, Transform secondTf), SegmentPathRecord> branchSegments =
-        new Dictionary<(int mainEntryIdx, Transform secondTf), SegmentPathRecord>();
+    readonly Dictionary<(Transform fromTf, Transform toTf), SegmentPathRecord> edgeSegments =
+        new Dictionary<(Transform fromTf, Transform toTf), SegmentPathRecord>();
     readonly Dictionary<EnemyAI, SegmentPathRecord> leafSegments = new Dictionary<EnemyAI, SegmentPathRecord>();
-    readonly Dictionary<int, List<PlatformEntries.EntryWaypointStep>> cachedCandidatesByMainEntry =
-        new Dictionary<int, List<PlatformEntries.EntryWaypointStep>>();
+    readonly Dictionary<int, List<List<PlatformEntries.EntryWaypointStep>>> cachedSequencesByMainEntry =
+        new Dictionary<int, List<List<PlatformEntries.EntryWaypointStep>>>();
 
     readonly List<int> activeMainEntryIndices = new List<int>(2);
     readonly Dictionary<EnemyAI, PlayerAssignedEnemyRoute> activeRoutes = new Dictionary<EnemyAI, PlayerAssignedEnemyRoute>();
@@ -148,6 +145,7 @@ public class PlayerPathfinder : MonoBehaviour
 
     public IReadOnlyList<int> ActiveMainEntryIndices => activeMainEntryIndices;
     public IReadOnlyList<PlayerAssignedEnemyRoute> ActiveRoutes => activeRouteList;
+
     public bool ConsumeCompletedSegmentFlag()
     {
         if (!completedSegmentSinceLastPush) return false;
@@ -200,7 +198,6 @@ public class PlayerPathfinder : MonoBehaviour
 
         if (playerSeeker != null)
         {
-            // PlayerPathfinder renders all multi-branch player paths together in OnDrawGizmos
             playerSeeker.drawGizmos = false;
         }
     }
@@ -209,6 +206,12 @@ public class PlayerPathfinder : MonoBehaviour
     {
         if (playerBox != null) return playerBox.bounds.center;
         return transform.position;
+    }
+
+    public float GetPlayerFeetY()
+    {
+        if (playerBox != null) return playerBox.bounds.min.y;
+        return transform.position.y;
     }
 
     Vector3 GetPlayerOriginForEntry(Vector3 entryWorldPos)
@@ -223,8 +226,9 @@ public class PlayerPathfinder : MonoBehaviour
     }
 
     /// <summary>
-    /// Updates the up-to-2 nearest main entries on <paramref name="playerPlatform"/> and refreshes trunk ABPath segments
-    /// from the player to each active main entry. Returns true if the selected main entry set changed.
+    /// Updates the up-to-2 nearest flanking main entries on <paramref name="playerPlatform"/>, enumerates all
+    /// loopless outward entry sequences across the <see cref="PlatformEntries"/> graph, and pre-warms A* segments.
+    /// Returns true if the selected main entry indices changed.
     /// </summary>
     public bool RefreshMainEntriesForPlatform(PlatformEntries playerPlatform)
     {
@@ -232,8 +236,8 @@ public class PlayerPathfinder : MonoBehaviour
 
         if (playerPlatform != trackedPlayerPlatform)
         {
-            ReleaseAllTrunkAndBranchSegments();
-            cachedCandidatesByMainEntry.Clear();
+            ReleaseAllTrunkAndEdgeSegments();
+            cachedSequencesByMainEntry.Clear();
             trackedPlayerPlatform = playerPlatform;
         }
 
@@ -260,21 +264,30 @@ public class PlayerPathfinder : MonoBehaviour
             SegmentPathRecord trunkRec = GetOrCreateTrunkRecord(entryIdx);
             RequestOrRefreshSegment(trunkRec, origin, entryTf.position, true);
 
-            if (!cachedCandidatesByMainEntry.TryGetValue(entryIdx, out List<PlatformEntries.EntryWaypointStep> candidates))
+            if (!cachedSequencesByMainEntry.TryGetValue(entryIdx, out List<List<PlatformEntries.EntryWaypointStep>> seqList))
             {
-                candidates = new List<PlatformEntries.EntryWaypointStep>();
-                cachedCandidatesByMainEntry[entryIdx] = candidates;
+                seqList = new List<List<PlatformEntries.EntryWaypointStep>>();
+                cachedSequencesByMainEntry[entryIdx] = seqList;
             }
-            playerPlatform.CollectOneHopApproachCandidates(entryIdx, candidates);
 
-            if (maxEntriesPerPath >= 2)
+            playerPlatform.EnumerateOutwardEntrySequences(
+                entryIdx,
+                Mathf.Max(2, maxSequencesPerMainEntry),
+                Mathf.Max(2, maxSequenceDepth),
+                seqList);
+
+            // Pre-request static entry-to-entry A* graph edges along all enumerated sequences
+            for (int q = 0; q < seqList.Count; q++)
             {
-                for (int c = 0; c < candidates.Count; c++)
+                var seq = seqList[q];
+                if (seq == null) continue;
+                for (int k = 0; k < seq.Count - 1; k++)
                 {
-                    Transform candTf = candidates[c].target;
-                    if (candTf == null) continue;
-                    SegmentPathRecord branchRec = GetOrCreateBranchRecord(entryIdx, candTf);
-                    RequestOrRefreshSegment(branchRec, entryTf.position, candTf.position, false);
+                    Transform a = seq[k].target;
+                    Transform b = seq[k + 1].target;
+                    if (a == null || b == null) continue;
+                    SegmentPathRecord edgeRec = GetOrCreateEdgeRecord(a, b);
+                    RequestOrRefreshSegment(edgeRec, a.position, b.position, false);
                 }
             }
         }
@@ -290,129 +303,335 @@ public class PlayerPathfinder : MonoBehaviour
     }
 
     /// <summary>
-    /// Evaluates the shortest 1-or-2-entry path cost from the player through <paramref name="mainEntryIndex"/>
-    /// to <paramref name="enemy"/>, outputting whether an optional 2nd entry is used.
+    /// Returns the enumerated outward entry sequences starting at <paramref name="mainEntryIndex"/> on <paramref name="playerPlatform"/>.
     /// </summary>
-    public float EvaluateBestRouteOption(
+    public IReadOnlyList<List<PlatformEntries.EntryWaypointStep>> GetEnumeratedSequencesForMainEntry(
         PlatformEntries playerPlatform,
-        int mainEntryIndex,
-        EnemyAI enemy,
-        PlatformEntries enemyCurrentPlatform,
-        out bool useSecondEntry,
-        out PlatformEntries.EntryWaypointStep chosenSecondEntry)
+        int mainEntryIndex)
     {
-        useSecondEntry = false;
-        chosenSecondEntry = default;
-
-        if (playerPlatform == null || enemy == null ||
-            playerPlatform.entries == null || mainEntryIndex < 0 || mainEntryIndex >= playerPlatform.entries.Count)
+        if (playerPlatform == null) return null;
+        if (!cachedSequencesByMainEntry.TryGetValue(mainEntryIndex, out var seqList) || seqList == null || seqList.Count == 0)
         {
-            return float.MaxValue;
+            seqList = new List<List<PlatformEntries.EntryWaypointStep>>();
+            playerPlatform.EnumerateOutwardEntrySequences(
+                mainEntryIndex,
+                Mathf.Max(2, maxSequencesPerMainEntry),
+                Mathf.Max(2, maxSequenceDepth),
+                seqList);
+            cachedSequencesByMainEntry[mainEntryIndex] = seqList;
+        }
+        return seqList;
+    }
+
+    /// <summary>
+    /// Returns true if the line from the player to the active 1 or 2 main entries on <paramref name="playerPlatform"/>
+    /// crosses <paramref name="enemy"/>'s hitbox before reaching the entry.
+    /// If the enemy is currently mid-traversal on a multi-step route (e.g. climbing an overpass toward the opposite
+    /// main entry), only checks the line to that enemy's assigned final main entry so it does not abort mid-overpass.
+    /// </summary>
+    public bool DoesPlayerToActiveEntriesCrossEnemyHitbox(
+        PlatformEntries playerPlatform,
+        EnemyAI enemy,
+        bool enemyOnSamePlatform)
+    {
+        if (playerPlatform == null || enemy == null || activeMainEntryIndices.Count == 0 || playerPlatform.entries == null)
+            return false;
+
+        Bounds enemyBounds = enemy.WorldHitboxBounds;
+        Vector3 playerCenter = GetPlayerCenter();
+        float playerFeetY = GetPlayerFeetY();
+
+        bool midMultiStepOverpass =
+            enemy.CurrentAssignedPlatform == playerPlatform &&
+            enemy.ActiveEntryPath != null &&
+            enemy.ActiveEntryPath.Count > 1 &&
+            enemy.ActiveEntryStepIndex < enemy.ActiveEntryPath.Count - 1 &&
+            enemy.CurrentAssignedEntryIndex >= 0;
+
+        for (int s = 0; s < activeMainEntryIndices.Count; s++)
+        {
+            int entryIdx = activeMainEntryIndices[s];
+            if (midMultiStepOverpass && entryIdx != enemy.CurrentAssignedEntryIndex)
+                continue;
+
+            if (entryIdx < 0 || entryIdx >= playerPlatform.entries.Count) continue;
+            Transform entryTf = playerPlatform.entries[entryIdx];
+            if (entryTf == null) continue;
+
+            if (DoesLineToEntryCrossHitboxBeforeEntry(
+                    playerCenter,
+                    playerFeetY,
+                    entryTf.position,
+                    enemyBounds,
+                    enemyOnSamePlatform))
+            {
+                return true;
+            }
         }
 
+        return false;
+    }
+
+    /// <summary>
+    /// Pure geometric test: returns true if the line from <paramref name="playerCenter"/> to <paramref name="entryPos"/>
+    /// crosses <paramref name="enemyBounds"/> strictly before reaching <paramref name="entryPos"/>.
+    /// </summary>
+    public static bool DoesLineToEntryCrossHitboxBeforeEntry(
+        Vector3 playerCenter,
+        float playerFeetY,
+        Vector3 entryPos,
+        Bounds enemyBounds,
+        bool enemyOnSamePlatform,
+        float entryEndpointMargin = 0.25f)
+    {
+        Vector2 toEntry = new Vector2(entryPos.x - playerCenter.x, entryPos.y - playerCenter.y);
+        float len = toEntry.magnitude;
+        if (len < 0.05f)
+        {
+            return enemyOnSamePlatform && Vector2.Distance(playerCenter, enemyBounds.center) <= 1.5f;
+        }
+
+        Vector2 dir = toEntry / len;
+        Vector2 toEnemyCenter = new Vector2(enemyBounds.center.x - playerCenter.x, enemyBounds.center.y - playerCenter.y);
+
+        // Require the enemy's center to lie strictly before the entry along the Player -> Entry axis
+        float proj = Vector2.Dot(toEnemyCenter, dir);
+        if (proj >= len - 0.1f || proj < -0.6f)
+        {
+            // Also verify horizontal projection when on the same platform (since Entry_i may sit elevated above the surface)
+            if (!enemyOnSamePlatform)
+                return false;
+
+            float dxEntry = entryPos.x - playerCenter.x;
+            float absDxEntry = Mathf.Abs(dxEntry);
+            if (absDxEntry < 0.05f) return false;
+
+            float horizSign = Mathf.Sign(dxEntry);
+            float enemyHorizProj = (enemyBounds.center.x - playerCenter.x) * horizSign;
+            if (enemyHorizProj >= absDxEntry - 0.1f || enemyHorizProj < -0.6f)
+                return false;
+        }
+        else if (enemyOnSamePlatform)
+        {
+            float dxEntry = entryPos.x - playerCenter.x;
+            float absDxEntry = Mathf.Abs(dxEntry);
+            if (absDxEntry >= 0.05f)
+            {
+                float horizSign = Mathf.Sign(dxEntry);
+                float enemyHorizProj = (enemyBounds.center.x - playerCenter.x) * horizSign;
+                if (enemyHorizProj >= absDxEntry - 0.1f || enemyHorizProj < -0.6f)
+                    return false;
+            }
+        }
+
+        float trim = Mathf.Min(entryEndpointMargin, len * 0.25f);
+        Vector3 trimmedEnd = Vector3.Lerp(playerCenter, entryPos, (len - trim) / len);
+
+        if (SegmentIntersectsBounds2D(playerCenter, trimmedEnd, enemyBounds, 0.05f))
+            return true;
+
+        // When on the same platform, Entry_i gizmo pins may be placed several units above the surface (e.g. +3.5u)
+        // above shorter enemies like Slimes; check the platform-level line along enemy torso height as well.
+        if (enemyOnSamePlatform && Mathf.Abs(enemyBounds.min.y - playerFeetY) <= 1.75f)
+        {
+            float checkY = enemyBounds.center.y;
+            Vector3 levelStart = new Vector3(playerCenter.x, checkY, playerCenter.z);
+            Vector3 levelEnd = new Vector3(trimmedEnd.x, checkY, playerCenter.z);
+            if (SegmentIntersectsBounds2D(levelStart, levelEnd, enemyBounds, 0.05f))
+                return true;
+        }
+
+        return false;
+    }
+
+    static bool SegmentIntersectsBounds2D(Vector3 a, Vector3 b, Bounds bounds, float xPad)
+    {
+        float minX = bounds.min.x - xPad;
+        float maxX = bounds.max.x + xPad;
+        float minY = bounds.min.y;
+        float maxY = bounds.max.y;
+
+        float dx = b.x - a.x;
+        float dy = b.y - a.y;
+        float tMin = 0f;
+        float tMax = 1f;
+
+        if (Mathf.Abs(dx) < 0.0001f)
+        {
+            if (a.x < minX || a.x > maxX) return false;
+        }
+        else
+        {
+            float invDx = 1f / dx;
+            float t1 = (minX - a.x) * invDx;
+            float t2 = (maxX - a.x) * invDx;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Mathf.Max(tMin, t1);
+            tMax = Mathf.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+
+        if (Mathf.Abs(dy) < 0.0001f)
+        {
+            if (a.y < minY || a.y > maxY) return false;
+        }
+        else
+        {
+            float invDy = 1f / dy;
+            float t1 = (minY - a.y) * invDy;
+            float t2 = (maxY - a.y) * invDy;
+            if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+            tMin = Mathf.Max(tMin, t1);
+            tMax = Mathf.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+
+        return tMax >= tMin && tMax >= 0f && tMin <= 1f;
+    }
+
+    /// <summary>
+    /// Computes the valid sequence costs from <c>(playerPlatform, mainEntryIndex)</c> to <paramref name="enemy"/>
+    /// across all enumerated outward sequences <paramref name="sequences"/>, writing <c>float.MaxValue</c> for sequences
+    /// that do not connect cleanly to the enemy's platform or that would cross the player's hitbox.
+    /// Returns the minimum cost across all valid sequences.
+    /// </summary>
+    public float EvaluateSequenceCostsForEnemy(
+        PlatformEntries playerPlatform,
+        int mainEntryIndex,
+        IReadOnlyList<List<PlatformEntries.EntryWaypointStep>> sequences,
+        EnemyAI enemy,
+        PlatformEntries enemyCurrentPlatform,
+        EnemyFlankCoordinator coordinator,
+        float[] outSequenceCosts)
+    {
+        if (sequences == null || sequences.Count == 0 || enemy == null || playerPlatform == null || outSequenceCosts == null)
+            return float.MaxValue;
+
+        int seqCount = sequences.Count;
+        for (int q = 0; q < seqCount; q++)
+        {
+            outSequenceCosts[q] = float.MaxValue;
+        }
+
+        if (playerPlatform.entries == null || mainEntryIndex < 0 || mainEntryIndex >= playerPlatform.entries.Count)
+            return float.MaxValue;
         Transform mainEntryTf = playerPlatform.entries[mainEntryIndex];
         if (mainEntryTf == null) return float.MaxValue;
 
         Vector3 playerOrigin = GetPlayerOriginForEntry(mainEntryTf.position);
         Vector3 mainPos = mainEntryTf.position;
         Vector3 enemyPos = enemy.transform.position;
+        bool enemyOnPlayerPlatform = enemyCurrentPlatform != null && enemyCurrentPlatform == playerPlatform;
 
-        float trunkCost = GetSegmentCostOrDistance(trunkSegments.TryGetValue(mainEntryIndex, out var tRec) ? tRec : null, playerOrigin, mainPos);
-        float directLeafCost = Vector2.Distance(mainPos, enemyPos);
+        float trunkCost = GetSegmentCostOrDistance(
+            trunkSegments.TryGetValue(mainEntryIndex, out var tRec) ? tRec : null,
+            playerOrigin,
+            mainPos);
 
-        // If maxEntriesPerPath == 1 or the enemy is already right at the main entry, connect MainEntry -> Enemy directly (1 entry)
-        if (maxEntriesPerPath < 2 || directLeafCost <= Mathf.Max(1.25f, enemy.entryReachDistance * 1.25f))
+        float enemyPlatTopY = enemyCurrentPlatform != null ? enemyCurrentPlatform.GetPlatformWorldBounds().max.y : enemy.FeetY;
+
+        bool anyPlatformMatchedNonCrossing = false;
+        bool anyNonCrossing = false;
+        var rawCosts = new float[seqCount];
+        var crossesHitbox = new bool[seqCount];
+        var matchesEnemyPlat = new bool[seqCount];
+
+        for (int q = 0; q < seqCount; q++)
         {
-            return trunkCost + directLeafCost;
-        }
-
-        if (!cachedCandidatesByMainEntry.TryGetValue(mainEntryIndex, out List<PlatformEntries.EntryWaypointStep> candidates) ||
-            candidates == null)
-        {
-            candidates = new List<PlatformEntries.EntryWaypointStep>();
-            playerPlatform.CollectOneHopApproachCandidates(mainEntryIndex, candidates);
-            cachedCandidatesByMainEntry[mainEntryIndex] = candidates;
-        }
-
-        if (candidates.Count == 0)
-        {
-            return trunkCost + directLeafCost;
-        }
-
-        int bestTier = int.MaxValue;
-        float bestSubTotal = float.MaxValue;
-        PlatformEntries.EntryWaypointStep bestStep = default;
-        bool foundValidCandidate = false;
-
-        for (int i = 0; i < candidates.Count; i++)
-        {
-            PlatformEntries.EntryWaypointStep cand = candidates[i];
-            if (cand.target == null) continue;
-
-            Vector3 candPos = cand.target.position;
-            SegmentPathRecord bRec = branchSegments.TryGetValue((mainEntryIndex, cand.target), out var br) ? br : null;
-            float branchCost = GetSegmentCostOrDistance(bRec, mainPos, candPos);
-            float candToEnemyCost = Vector2.Distance(candPos, enemyPos);
-            float subTotal = branchCost + candToEnemyCost;
-
-            bool onEnemyPlatform = enemyCurrentPlatform != null && cand.ownerPlatform == enemyCurrentPlatform && cand.isPlatformMainEntry;
-            bool isLocalLeadIn = !cand.isPlatformMainEntry && cand.ownerPlatform == playerPlatform;
-
-            int tier;
-            if (onEnemyPlatform)
+            var seq = sequences[q];
+            if (seq == null || seq.Count == 0)
             {
-                tier = 0;
-            }
-            else if (isLocalLeadIn)
-            {
-                tier = 1;
-            }
-            else if (subTotal <= directLeafCost * 1.65f)
-            {
-                tier = 2;
-            }
-            else
-            {
-                // Unrelated branch pointing away from this enemy: prefer 1-entry direct connection unless another candidate fits
+                rawCosts[q] = float.MaxValue;
                 continue;
             }
 
-            if (tier < bestTier || (tier == bestTier && subTotal < bestSubTotal))
+            PlatformEntries.EntryWaypointStep terminal = seq[seq.Count - 1];
+            if (terminal.target == null)
             {
-                bestTier = tier;
-                bestSubTotal = subTotal;
-                bestStep = cand;
-                foundValidCandidate = true;
+                rawCosts[q] = float.MaxValue;
+                continue;
+            }
+
+            // Compute total sequence cost: Trunk + GraphEdges + Terminal-to-Enemy
+            float edgesCost = 0f;
+            for (int k = 0; k < seq.Count - 1; k++)
+            {
+                Transform a = seq[k].target;
+                Transform b = seq[k + 1].target;
+                if (a == null || b == null) continue;
+                SegmentPathRecord eRec = edgeSegments.TryGetValue((a, b), out var er) ? er : null;
+                edgesCost += GetSegmentCostOrDistance(eRec, a.position, b.position);
+            }
+
+            float leafCost = Vector2.Distance(terminal.target.position, enemyPos);
+            rawCosts[q] = trunkCost + edgesCost + leafCost;
+
+            bool crosses =
+                enemyOnPlayerPlatform &&
+                coordinator != null &&
+                coordinator.WouldHorizontalWalkCrossPlayerHitbox(enemyPos, terminal.target.position);
+            crossesHitbox[q] = crosses;
+
+            bool platMatch;
+            if (enemyCurrentPlatform != null)
+            {
+                bool directOwnerMatch = terminal.ownerPlatform == enemyCurrentPlatform && terminal.isPlatformMainEntry;
+                bool subEntryNearSurface =
+                    !terminal.isPlatformMainEntry &&
+                    Mathf.Abs(terminal.target.position.y - enemyPlatTopY) <= 2.75f &&
+                    (!enemyOnPlayerPlatform || terminal.ownerPlatform == playerPlatform);
+
+                platMatch = directOwnerMatch || subEntryNearSurface;
+            }
+            else
+            {
+                platMatch = true;
+            }
+            matchesEnemyPlat[q] = platMatch;
+
+            if (!crosses)
+            {
+                anyNonCrossing = true;
+                if (platMatch)
+                {
+                    anyPlatformMatchedNonCrossing = true;
+                }
             }
         }
 
-        if (foundValidCandidate)
+        float bestCost = float.MaxValue;
+        for (int q = 0; q < seqCount; q++)
         {
-            useSecondEntry = true;
-            chosenSecondEntry = bestStep;
-            return trunkCost + bestSubTotal;
+            if (rawCosts[q] >= float.MaxValue) continue;
+            if (anyNonCrossing && crossesHitbox[q]) continue;
+            if (anyPlatformMatchedNonCrossing && !matchesEnemyPlat[q]) continue;
+
+            outSequenceCosts[q] = rawCosts[q];
+            if (rawCosts[q] < bestCost)
+            {
+                bestCost = rawCosts[q];
+            }
         }
 
-        return trunkCost + directLeafCost;
+        return bestCost;
     }
 
     /// <summary>
-    /// Builds (or refreshes) the player-drawn A* path for <paramref name="enemy"/> through its assigned
-    /// main entry (and optional 2nd entry, max 2 entries total), reverses it, and applies it to <paramref name="enemy"/>.
+    /// Builds (or refreshes) the player-drawn multi-step A* path for <paramref name="enemy"/> along the chosen
+    /// outward <paramref name="forwardSequence"/>, reverses it, and pushes it to <paramref name="enemy"/>.
     /// </summary>
-    public void BuildAndApplyRouteForEnemy(
+    public void BuildAndApplySequenceForEnemy(
         EnemyAI enemy,
         PlatformEntries playerPlatform,
         int mainEntrySlotOrder,
         int mainEntryIndex,
-        bool useSecondEntry,
-        PlatformEntries.EntryWaypointStep secondEntry)
+        int sequenceIndex,
+        IReadOnlyList<PlatformEntries.EntryWaypointStep> forwardSequence)
     {
-        if (enemy == null || playerPlatform == null ||
-            playerPlatform.entries == null || mainEntryIndex < 0 || mainEntryIndex >= playerPlatform.entries.Count)
-        {
+        if (enemy == null || playerPlatform == null || forwardSequence == null || forwardSequence.Count == 0)
             return;
-        }
+        if (playerPlatform.entries == null || mainEntryIndex < 0 || mainEntryIndex >= playerPlatform.entries.Count)
+            return;
 
         Transform mainEntryTf = playerPlatform.entries[mainEntryIndex];
         if (mainEntryTf == null) return;
@@ -424,21 +643,29 @@ public class PlayerPathfinder : MonoBehaviour
         SegmentPathRecord trunkRec = GetOrCreateTrunkRecord(mainEntryIndex);
         RequestOrRefreshSegment(trunkRec, playerOrigin, mainPos, true);
 
-        SegmentPathRecord branchRec = null;
-        Vector3 terminalEntryPos = mainPos;
-        if (useSecondEntry && maxEntriesPerPath >= 2 && secondEntry.target != null)
+        int stepCount = forwardSequence.Count;
+        var edgePtsList = new List<IReadOnlyList<Vector3>>(Mathf.Max(0, stepCount - 1));
+        var edgeNodesList = new List<IReadOnlyList<GraphNode>>(Mathf.Max(0, stepCount - 1));
+        float totalEdgesLen = 0f;
+
+        for (int k = 0; k < stepCount - 1; k++)
         {
-            terminalEntryPos = secondEntry.target.position;
-            branchRec = GetOrCreateBranchRecord(mainEntryIndex, secondEntry.target);
-            RequestOrRefreshSegment(branchRec, mainPos, terminalEntryPos, false);
-        }
-        else
-        {
-            useSecondEntry = false;
+            Transform a = forwardSequence[k].target;
+            Transform b = forwardSequence[k + 1].target;
+            if (a == null || b == null) continue;
+
+            SegmentPathRecord edgeRec = GetOrCreateEdgeRecord(a, b);
+            RequestOrRefreshSegment(edgeRec, a.position, b.position, false);
+            edgePtsList.Add(GetSegmentPointsOrFallback(edgeRec, a.position, b.position));
+            edgeNodesList.Add(edgeRec.cachedNodePath);
+            totalEdgesLen += GetSegmentCostOrDistance(edgeRec, a.position, b.position);
         }
 
+        Transform terminalTf = forwardSequence[stepCount - 1].target;
+        Vector3 terminalPos = terminalTf != null ? terminalTf.position : mainPos;
+
         SegmentPathRecord leafRec = GetOrCreateLeafRecord(enemy);
-        RequestOrRefreshSegment(leafRec, terminalEntryPos, enemyPos, false);
+        RequestOrRefreshSegment(leafRec, terminalPos, enemyPos, false);
 
         if (!activeRoutes.TryGetValue(enemy, out PlayerAssignedEnemyRoute route))
         {
@@ -449,41 +676,34 @@ public class PlayerPathfinder : MonoBehaviour
         route.playerPlatform = playerPlatform;
         route.mainEntrySlotOrder = mainEntrySlotOrder;
         route.mainEntryIndex = mainEntryIndex;
+        route.sequenceIndex = sequenceIndex;
         route.mainEntryTransform = mainEntryTf;
-        route.hasSecondEntry = useSecondEntry;
-        route.secondEntryStep = secondEntry;
 
+        route.forwardEntrySteps.Clear();
         route.reversedEntrySteps.Clear();
-        if (useSecondEntry && secondEntry.target != null)
+        for (int i = 0; i < stepCount; i++)
         {
-            route.reversedEntrySteps.Add(secondEntry);
+            if (forwardSequence[i].target != null)
+                route.forwardEntrySteps.Add(forwardSequence[i]);
         }
-        route.reversedEntrySteps.Add(new PlatformEntries.EntryWaypointStep
+        for (int i = stepCount - 1; i >= 0; i--)
         {
-            target = mainEntryTf,
-            ownerPlatform = playerPlatform,
-            isPlatformMainEntry = true
-        });
+            if (forwardSequence[i].target != null)
+                route.reversedEntrySteps.Add(forwardSequence[i]);
+        }
 
         IReadOnlyList<Vector3> trunkPts = GetSegmentPointsOrFallback(trunkRec, playerOrigin, mainPos);
         IReadOnlyList<GraphNode> trunkNodes = trunkRec.cachedNodePath;
-
-        IReadOnlyList<Vector3> branchPts = useSecondEntry
-            ? GetSegmentPointsOrFallback(branchRec, mainPos, terminalEntryPos)
-            : null;
-        IReadOnlyList<GraphNode> branchNodes = useSecondEntry ? branchRec.cachedNodePath : null;
-
-        IReadOnlyList<Vector3> leafPts = GetSegmentPointsOrFallback(leafRec, terminalEntryPos, enemyPos);
+        IReadOnlyList<Vector3> leafPts = GetSegmentPointsOrFallback(leafRec, terminalPos, enemyPos);
         IReadOnlyList<GraphNode> leafNodes = leafRec.cachedNodePath;
 
-        ReverseAndStitchSegments(
+        ReverseAndStitchMultiStepSequence(
             trunkPts,
             trunkNodes,
-            branchPts,
-            branchNodes,
+            edgePtsList,
+            edgeNodesList,
             leafPts,
             leafNodes,
-            useSecondEntry,
             route.forwardVectorPath,
             route.reversedStepVectorPaths,
             route.reversedFinalApproachVectorPath,
@@ -491,9 +711,8 @@ public class PlayerPathfinder : MonoBehaviour
             route.fullReversedNodePath);
 
         float trunkLen = GetSegmentCostOrDistance(trunkRec, playerOrigin, mainPos);
-        float branchLen = useSecondEntry ? GetSegmentCostOrDistance(branchRec, mainPos, terminalEntryPos) : 0f;
-        float leafLen = GetSegmentCostOrDistance(leafRec, terminalEntryPos, enemyPos);
-        route.totalCost = trunkLen + branchLen + leafLen;
+        float leafLen = GetSegmentCostOrDistance(leafRec, terminalPos, enemyPos);
+        route.totalCost = trunkLen + totalEdgesLen + leafLen;
 
         if (!activeRouteList.Contains(route))
         {
@@ -507,6 +726,19 @@ public class PlayerPathfinder : MonoBehaviour
             route.reversedStepVectorPaths,
             route.fullReversedVectorPath,
             route.fullReversedNodePath);
+    }
+
+    public int GetAssignedSequenceIndex(EnemyAI enemy, PlatformEntries expectedPlatform, int expectedMainEntryIndex)
+    {
+        if (enemy != null &&
+            activeRoutes.TryGetValue(enemy, out PlayerAssignedEnemyRoute route) &&
+            route != null &&
+            route.playerPlatform == expectedPlatform &&
+            route.mainEntryIndex == expectedMainEntryIndex)
+        {
+            return route.sequenceIndex;
+        }
+        return -1;
     }
 
     public void ClearEnemyRoute(EnemyAI enemy)
@@ -524,12 +756,12 @@ public class PlayerPathfinder : MonoBehaviour
         }
     }
 
-    public void PruneInactiveEnemies(HashSet<EnemyAI> activeOffPlatformSet)
+    public void PruneInactiveEnemies(HashSet<EnemyAI> activeRoutedSet)
     {
         for (int i = activeRouteList.Count - 1; i >= 0; i--)
         {
             EnemyAI ai = activeRouteList[i].enemy;
-            if (ai == null || activeOffPlatformSet == null || !activeOffPlatformSet.Contains(ai))
+            if (ai == null || activeRoutedSet == null || !activeRoutedSet.Contains(ai))
             {
                 if (ai != null)
                 {
@@ -546,8 +778,90 @@ public class PlayerPathfinder : MonoBehaviour
     }
 
     /// <summary>
-    /// Pure helper that stitches the Player's outward segments (<c>Trunk -&gt; [Branch] -&gt; Leaf</c>) into a forward
-    /// visualization polyline AND reverses each segment so the Enemy follows <c>Enemy -&gt; [SecondEntry] -&gt; MainEntry -&gt; Player</c>.
+    /// Stitches a multi-step outward path (<c>Trunk -&gt; Edge_0 -&gt; ... -&gt; Edge_{L-2} -&gt; Leaf</c>)
+    /// into a forward polyline for Gizmo visualization AND reverses every segment so the Enemy traverses
+    /// <c>Enemy -&gt; Step_{L-1} -&gt; ... -&gt; Step_0 (MainEntry) -&gt; PlayerOrigin</c>.
+    /// </summary>
+    public static void ReverseAndStitchMultiStepSequence(
+        IReadOnlyList<Vector3> trunkPts,
+        IReadOnlyList<GraphNode> trunkNodes,
+        IReadOnlyList<IReadOnlyList<Vector3>> edgePtsList,
+        IReadOnlyList<IReadOnlyList<GraphNode>> edgeNodesList,
+        IReadOnlyList<Vector3> leafPts,
+        IReadOnlyList<GraphNode> leafNodes,
+        List<Vector3> outForwardVectorPath,
+        List<List<Vector3>> outReversedStepVectorPaths,
+        List<Vector3> outReversedFinalApproach,
+        List<Vector3> outFullReversedVectorPath,
+        List<GraphNode> outFullReversedNodePath)
+    {
+        outForwardVectorPath?.Clear();
+        outReversedFinalApproach?.Clear();
+        outFullReversedVectorPath?.Clear();
+        outFullReversedNodePath?.Clear();
+        outReversedStepVectorPaths?.Clear();
+
+        int edgeCount = edgePtsList != null ? edgePtsList.Count : 0;
+
+        // 1. Forward path: Player -> MainEntry -> ... -> TerminalEntry -> Enemy
+        if (outForwardVectorPath != null)
+        {
+            AppendPointsDeduplicated(outForwardVectorPath, trunkPts, false);
+            for (int e = 0; e < edgeCount; e++)
+            {
+                AppendPointsDeduplicated(outForwardVectorPath, edgePtsList[e], false);
+            }
+            AppendPointsDeduplicated(outForwardVectorPath, leafPts, false);
+        }
+
+        // 2. Per-step reversed A* vectorPaths:
+        //    Step 0 = Reverse(Leaf) [Enemy -> TerminalEntry]
+        //    Step 1..L-1 = Reverse(Edge_{L-2} .. Edge_0) [TerminalEntry -> ... -> MainEntry]
+        if (outReversedStepVectorPaths != null)
+        {
+            var firstStepPts = new List<Vector3>();
+            AppendPointsDeduplicated(firstStepPts, leafPts, true);
+            outReversedStepVectorPaths.Add(firstStepPts);
+
+            for (int e = edgeCount - 1; e >= 0; e--)
+            {
+                var stepPts = new List<Vector3>();
+                AppendPointsDeduplicated(stepPts, edgePtsList[e], true);
+                outReversedStepVectorPaths.Add(stepPts);
+            }
+        }
+
+        // 3. Reversed trunk path: MainEntry -> PlayerOrigin
+        if (outReversedFinalApproach != null)
+        {
+            AppendPointsDeduplicated(outReversedFinalApproach, trunkPts, true);
+        }
+
+        // 4. Full reversed vector & node path: Enemy -> ... -> PlayerOrigin
+        if (outFullReversedVectorPath != null)
+        {
+            AppendPointsDeduplicated(outFullReversedVectorPath, leafPts, true);
+            for (int e = edgeCount - 1; e >= 0; e--)
+            {
+                AppendPointsDeduplicated(outFullReversedVectorPath, edgePtsList[e], true);
+            }
+            AppendPointsDeduplicated(outFullReversedVectorPath, trunkPts, true);
+        }
+
+        int nodeEdgeCount = edgeNodesList != null ? edgeNodesList.Count : 0;
+        if (outFullReversedNodePath != null)
+        {
+            AppendNodesDeduplicated(outFullReversedNodePath, leafNodes, true);
+            for (int e = nodeEdgeCount - 1; e >= 0; e--)
+            {
+                AppendNodesDeduplicated(outFullReversedNodePath, edgeNodesList[e], true);
+            }
+            AppendNodesDeduplicated(outFullReversedNodePath, trunkNodes, true);
+        }
+    }
+
+    /// <summary>
+    /// Backwards-compatible wrapper for 1- or 2-step segment stitching.
     /// </summary>
     public static void ReverseAndStitchSegments(
         IReadOnlyList<Vector3> trunkPts,
@@ -563,71 +877,34 @@ public class PlayerPathfinder : MonoBehaviour
         List<Vector3> outFullReversedVectorPath,
         List<GraphNode> outFullReversedNodePath)
     {
-        outForwardVectorPath?.Clear();
-        outReversedFinalApproach?.Clear();
-        outFullReversedVectorPath?.Clear();
-        outFullReversedNodePath?.Clear();
+        var edges = hasSecondEntry && branchPts != null
+            ? new List<IReadOnlyList<Vector3>>(1) { branchPts }
+            : null;
+        var edgeNodes = hasSecondEntry && branchNodes != null
+            ? new List<IReadOnlyList<GraphNode>>(1) { branchNodes }
+            : null;
 
-        if (outReversedStepVectorPaths != null)
-        {
-            outReversedStepVectorPaths.Clear();
-        }
-
-        // 1. Forward path from Player -> MainEntry -> [SecondEntry] -> Enemy
-        if (outForwardVectorPath != null)
-        {
-            AppendPointsDeduplicated(outForwardVectorPath, trunkPts, false);
-            if (hasSecondEntry && branchPts != null)
-                AppendPointsDeduplicated(outForwardVectorPath, branchPts, false);
-            AppendPointsDeduplicated(outForwardVectorPath, leafPts, false);
-        }
-
-        // 2. Per-step reversed A* vectorPaths for the enemy's max-2 entry steps
-        if (outReversedStepVectorPaths != null)
-        {
-            var firstStepPts = new List<Vector3>();
-            AppendPointsDeduplicated(firstStepPts, leafPts, true); // Enemy -> SecondEntry (or MainEntry if 1 entry)
-            outReversedStepVectorPaths.Add(firstStepPts);
-
-            if (hasSecondEntry && branchPts != null)
-            {
-                var secondStepPts = new List<Vector3>();
-                AppendPointsDeduplicated(secondStepPts, branchPts, true); // SecondEntry -> MainEntry
-                outReversedStepVectorPaths.Add(secondStepPts);
-            }
-        }
-
-        // 3. Reversed trunk path (MainEntry -> PlayerOrigin)
-        if (outReversedFinalApproach != null)
-        {
-            AppendPointsDeduplicated(outReversedFinalApproach, trunkPts, true);
-        }
-
-        // 4. Full reversed vector & node path (Enemy -> ... -> PlayerOrigin)
-        if (outFullReversedVectorPath != null)
-        {
-            AppendPointsDeduplicated(outFullReversedVectorPath, leafPts, true);
-            if (hasSecondEntry && branchPts != null)
-                AppendPointsDeduplicated(outFullReversedVectorPath, branchPts, true);
-            AppendPointsDeduplicated(outFullReversedVectorPath, trunkPts, true);
-        }
-
-        if (outFullReversedNodePath != null)
-        {
-            AppendNodesDeduplicated(outFullReversedNodePath, leafNodes, true);
-            if (hasSecondEntry && branchNodes != null)
-                AppendNodesDeduplicated(outFullReversedNodePath, branchNodes, true);
-            AppendNodesDeduplicated(outFullReversedNodePath, trunkNodes, true);
-        }
+        ReverseAndStitchMultiStepSequence(
+            trunkPts,
+            trunkNodes,
+            edges,
+            edgeNodes,
+            leafPts,
+            leafNodes,
+            outForwardVectorPath,
+            outReversedStepVectorPaths,
+            outReversedFinalApproach,
+            outFullReversedVectorPath,
+            outFullReversedNodePath);
     }
 
     /// <summary>
-    /// Pure deterministic solver that distributes enemies across the active main entries (1 or 2)
-    /// in strictly even order (<c>|count[0] - count[1]| &lt;= 1</c>), pairing closest enemy-entry pairs
-    /// while preserving non-imbalanced existing assignments when <paramref name="preserveExisting"/> is true.
+    /// Pure deterministic solver that distributes items/enemies across any number of slots (either the 2 main entries
+    /// OR the K available entry sequences under a main entry) in strictly even order (<c>|count[a] - count[b]| &lt;= 1</c>
+    /// among mutually reachable slots), pairing lowest-cost assignments while preserving non-imbalanced existing assignments.
     /// </summary>
     public static void AssignEnemiesEvenlyToMainEntries(
-        int mainEntrySlotCount,
+        int slotCount,
         int enemyCount,
         float[,] costMatrix,
         int[] enemyOrderTieBreak,
@@ -642,24 +919,39 @@ public class PlayerPathfinder : MonoBehaviour
             outAssignedSlots[i] = -1;
         }
 
-        if (mainEntrySlotCount <= 0) return;
+        if (slotCount <= 0) return;
 
-        var slotCounts = new int[mainEntrySlotCount];
+        var slotCounts = new int[slotCount];
         int unassigned = enemyCount;
+
+        // Count how many slots are actually reachable by at least one enemy so maxAllowedPerSlot uses active reachable slots
+        int reachableSlotCount = 0;
+        for (int s = 0; s < slotCount; s++)
+        {
+            for (int i = 0; i < enemyCount; i++)
+            {
+                float c = costMatrix != null ? costMatrix[i, s] : 0f;
+                if (c < float.MaxValue)
+                {
+                    reachableSlotCount++;
+                    break;
+                }
+            }
+        }
+        int effectiveDivisor = Mathf.Max(1, reachableSlotCount);
 
         if (preserveExisting && existingAssignedSlots != null && existingAssignedSlots.Length >= enemyCount)
         {
-            int maxAllowedPerSlot = Mathf.CeilToInt(enemyCount / (float)mainEntrySlotCount);
+            int maxAllowedPerSlot = Mathf.CeilToInt(enemyCount / (float)effectiveDivisor);
 
-            // Sort indices so closest enemies keep their preserved slot first if a slot exceeds maxAllowedPerSlot
             var preservedOrder = new List<int>(enemyCount);
             for (int i = 0; i < enemyCount; i++) preservedOrder.Add(i);
             preservedOrder.Sort((a, b) =>
             {
                 int sa = existingAssignedSlots[a];
                 int sb = existingAssignedSlots[b];
-                float ca = (sa >= 0 && sa < mainEntrySlotCount && costMatrix != null) ? costMatrix[a, sa] : float.MaxValue;
-                float cb = (sb >= 0 && sb < mainEntrySlotCount && costMatrix != null) ? costMatrix[b, sb] : float.MaxValue;
+                float ca = (sa >= 0 && sa < slotCount && costMatrix != null) ? costMatrix[a, sa] : float.MaxValue;
+                float cb = (sb >= 0 && sb < slotCount && costMatrix != null) ? costMatrix[b, sb] : float.MaxValue;
                 int cmp = ca.CompareTo(cb);
                 if (cmp != 0) return cmp;
                 int oa = enemyOrderTieBreak != null && a < enemyOrderTieBreak.Length ? enemyOrderTieBreak[a] : a;
@@ -671,7 +963,7 @@ public class PlayerPathfinder : MonoBehaviour
             {
                 int idx = preservedOrder[k];
                 int prevSlot = existingAssignedSlots[idx];
-                if (prevSlot >= 0 && prevSlot < mainEntrySlotCount &&
+                if (prevSlot >= 0 && prevSlot < slotCount &&
                     slotCounts[prevSlot] < maxAllowedPerSlot &&
                     (costMatrix == null || costMatrix[idx, prevSlot] < float.MaxValue))
                 {
@@ -685,7 +977,7 @@ public class PlayerPathfinder : MonoBehaviour
         while (unassigned > 0)
         {
             int minReachableCount = int.MaxValue;
-            for (int s = 0; s < mainEntrySlotCount; s++)
+            for (int s = 0; s < slotCount; s++)
             {
                 bool anyReachable = false;
                 for (int i = 0; i < enemyCount; i++)
@@ -707,7 +999,7 @@ public class PlayerPathfinder : MonoBehaviour
             bool fallbackUnreachable = minReachableCount == int.MaxValue;
             if (fallbackUnreachable)
             {
-                for (int s = 0; s < mainEntrySlotCount; s++)
+                for (int s = 0; s < slotCount; s++)
                 {
                     if (slotCounts[s] < minReachableCount)
                         minReachableCount = slotCounts[s];
@@ -723,7 +1015,7 @@ public class PlayerPathfinder : MonoBehaviour
                 if (outAssignedSlots[i] >= 0) continue;
                 int orderI = enemyOrderTieBreak != null && i < enemyOrderTieBreak.Length ? enemyOrderTieBreak[i] : i;
 
-                for (int s = 0; s < mainEntrySlotCount; s++)
+                for (int s = 0; s < slotCount; s++)
                 {
                     if (slotCounts[s] != minReachableCount) continue;
 
@@ -816,13 +1108,13 @@ public class PlayerPathfinder : MonoBehaviour
         return rec;
     }
 
-    SegmentPathRecord GetOrCreateBranchRecord(int mainEntryIdx, Transform secondTf)
+    SegmentPathRecord GetOrCreateEdgeRecord(Transform fromTf, Transform toTf)
     {
-        var key = (mainEntryIdx, secondTf);
-        if (!branchSegments.TryGetValue(key, out SegmentPathRecord rec))
+        var key = (fromTf, toTf);
+        if (!edgeSegments.TryGetValue(key, out SegmentPathRecord rec))
         {
             rec = new SegmentPathRecord();
-            branchSegments[key] = rec;
+            edgeSegments[key] = rec;
         }
         return rec;
     }
@@ -855,7 +1147,6 @@ public class PlayerPathfinder : MonoBehaviour
             return;
         }
 
-        // Wait for any in-flight calculation on this record to finish rather than thrashing cancellations
         if (rec.pendingPath != null && !rec.pendingPath.IsDone())
             return;
 
@@ -989,7 +1280,7 @@ public class PlayerPathfinder : MonoBehaviour
         rec.hasEverRequested = false;
     }
 
-    void ReleaseAllTrunkAndBranchSegments()
+    void ReleaseAllTrunkAndEdgeSegments()
     {
         foreach (var kvp in trunkSegments)
         {
@@ -997,16 +1288,16 @@ public class PlayerPathfinder : MonoBehaviour
         }
         trunkSegments.Clear();
 
-        foreach (var kvp in branchSegments)
+        foreach (var kvp in edgeSegments)
         {
             ReleaseSegmentRecord(kvp.Value);
         }
-        branchSegments.Clear();
+        edgeSegments.Clear();
     }
 
     void ReleaseAllSegments()
     {
-        ReleaseAllTrunkAndBranchSegments();
+        ReleaseAllTrunkAndEdgeSegments();
         foreach (var kvp in leafSegments)
         {
             ReleaseSegmentRecord(kvp.Value);
@@ -1016,11 +1307,26 @@ public class PlayerPathfinder : MonoBehaviour
         activeRouteList.Clear();
     }
 
+    Color GetSequenceColor(int mainSlotOrder, int sequenceIndex)
+    {
+        Color baseColor = mainSlotOrder == 0 ? mainEntryZeroColor : mainEntryOneColor;
+        if (sequenceIndex <= 0) return baseColor;
+
+        Color.RGBToHSV(baseColor, out float h, out float s, out float v);
+        float hueShift = ((sequenceIndex % 4) * 0.06f) * (mainSlotOrder == 0 ? 1f : -1f);
+        h = Mathf.Repeat(h + hueShift, 1f);
+        Color shifted = Color.HSVToRGB(h, Mathf.Clamp01(s * 0.92f), v);
+        shifted.a = baseColor.a;
+        return shifted;
+    }
+
     void OnDrawGizmos()
     {
         if (!drawPlayerPathsGizmos) return;
 
-        // 1. Draw the Player's trunk paths to the up-to-2 active main entries even if 0 off-platform enemies exist yet
+        Vector3 playerCenter = GetPlayerCenter();
+
+        // 1. Draw the Player's trunk lines to the active 1 or 2 main entries
         if (trackedPlayerPlatform != null && trackedPlayerPlatform.entries != null)
         {
             for (int s = 0; s < activeMainEntryIndices.Count; s++)
@@ -1034,7 +1340,7 @@ public class PlayerPathfinder : MonoBehaviour
                 Vector3 origin = GetPlayerOriginForEntry(entryTf.position);
                 IReadOnlyList<Vector3> pts = trunkSegments.TryGetValue(entryIdx, out var rec)
                     ? GetSegmentPointsOrFallback(rec, origin, entryTf.position)
-                    : new List<Vector3>(2) { origin, entryTf.position };
+                    : new List<Vector3>(2) { playerCenter, entryTf.position };
 
                 DrawPolylineWithArrows(pts, trunkColor);
                 Gizmos.color = trunkColor;
@@ -1042,19 +1348,23 @@ public class PlayerPathfinder : MonoBehaviour
             }
         }
 
-        // 2. Draw full outward Player -> Entry_1 -> [Entry_2] -> Enemy paths color-coded by assigned main entry
+        // 2. Draw full outward Player -> EntrySequence -> Enemy paths color-coded by main entry & sequence
         for (int i = 0; i < activeRouteList.Count; i++)
         {
             PlayerAssignedEnemyRoute route = activeRouteList[i];
             if (route == null || route.enemy == null || !route.enemy.IsActiveForCoordination) continue;
 
-            Color c = route.mainEntrySlotOrder == 0 ? mainEntryZeroColor : mainEntryOneColor;
+            Color c = GetSequenceColor(route.mainEntrySlotOrder, route.sequenceIndex);
             DrawPolylineWithArrows(route.forwardVectorPath, c);
 
-            if (route.hasSecondEntry && route.secondEntryStep.target != null)
+            for (int k = 1; k < route.forwardEntrySteps.Count; k++)
             {
-                Gizmos.color = c;
-                Gizmos.DrawWireCube(route.secondEntryStep.target.position, Vector3.one * 0.36f);
+                Transform stepTf = route.forwardEntrySteps[k].target;
+                if (stepTf != null)
+                {
+                    Gizmos.color = c;
+                    Gizmos.DrawWireCube(stepTf.position, Vector3.one * 0.34f);
+                }
             }
         }
     }
@@ -1066,12 +1376,9 @@ public class PlayerPathfinder : MonoBehaviour
 
         for (int i = 0; i < pts.Count - 1; i++)
         {
-            Vector3 a = pts[i];
-            Vector3 b = pts[i + 1];
-            Gizmos.DrawLine(a, b);
+            Gizmos.DrawLine(pts[i], pts[i + 1]);
         }
 
-        // Draw a directional arrowhead near the midpoint of the polyline showing Player -> Enemy direction
         int midIdx = pts.Count / 2;
         Vector3 from = pts[Mathf.Max(0, midIdx - 1)];
         Vector3 to = pts[Mathf.Min(pts.Count - 1, midIdx)];

@@ -4,12 +4,15 @@ using UnityEngine;
 /// <summary>
 /// Coordinates active <see cref="EnemyAI"/> instances using player-originated pathfinding:
 /// 1. Drives <see cref="PlayerPathfinder"/> on the Player to draw outward A* (<c>ABPath</c>) paths first to the
-///    2 nearest flanking main entries on the platform the player is standing on, and through at most 1 additional
-///    platform entry/sub-entry (maximum 2 platform entries per path) to off-platform enemies.
-/// 2. Assigns those paths to off-platform enemies in strictly even distribution order across the 2 active main entries
-///    (<c>|count_A - count_B| &lt;= 1</c>), aligning each enemy's <see cref="PlayerTargetSlot"/> with its entry's side.
-/// 3. Allows enemies already on the player's platform to engage Left/Right target slots directly, detouring via
-///    a 1-hop platform entry only if walking directly would cross through the player's hitbox.
+///    1 or 2 nearest flanking main entries on the platform the player is standing on, and onward across all distinct
+///    loopless entry sequences in the <see cref="PlatformEntries"/> graph.
+/// 2. Routes ALL enemies (both off-platform AND same-platform!) through the entries graph UNLESS the line from the
+///    player to the active 1 or 2 main entries crosses the enemy's hitbox before reaching the entry, in which case
+///    that enemy engages the player directly.
+/// 3. Enforces two-level even distribution:
+///    - Level 1: Evenly distributes routed enemies across the 2 active main entries (<c>|count_A - count_B| &lt;= 1</c>).
+///    - Level 2: Within each main entry, evenly distributes enemies across all available distinct entry sequences
+///      (<c>|count_seq_i - count_seq_j| &lt;= 1</c>) so enemies fan out across different platform routes.
 /// </summary>
 public class EnemyFlankCoordinator : MonoBehaviour
 {
@@ -85,8 +88,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly List<EnemyAI> tempHorizontal = new List<EnemyAI>();
     readonly List<EnemyAI> tempVertical = new List<EnemyAI>();
     readonly List<EnemyAI> tempAllAxis = new List<EnemyAI>();
-    readonly List<EnemyAI> tempOffPlatform = new List<EnemyAI>();
-    readonly HashSet<EnemyAI> tempOffPlatformSet = new HashSet<EnemyAI>();
+    readonly List<EnemyAI> tempRoutedEnemies = new List<EnemyAI>();
+    readonly HashSet<EnemyAI> tempRoutedSet = new HashSet<EnemyAI>();
 
     Transform cachedPlayer;
     BoxCollider cachedPlayerBox;
@@ -165,7 +168,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
     /// <summary>
     /// Called immediately when an enemy dies so remaining living enemies have their
-    /// player-drawn main entry assignments rebalanced right away.
+    /// main entries and sub-sequences rebalanced right away.
     /// </summary>
     public void OnEnemyKilled(Enemy killedEnemy)
     {
@@ -196,9 +199,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         cachedPlayerPathfinder?.ClearEnemyRoute(ai);
     }
 
-    /// <summary>
-    /// Called by an <see cref="EnemyAI"/> when its current platform changes or it completes a platform entry.
-    /// </summary>
     public void NotifyEnemyPlatformStateChanged(EnemyAI ai)
     {
         if (ai == null) return;
@@ -243,10 +243,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Ensures a newly spawned or unassigned enemy immediately receives both its Player directional target
-    /// and (if off-platform) its evenly distributed player-originated route.
-    /// </summary>
     public void EnsureEnemyHasTarget(EnemyAI ai)
     {
         if (ai == null || !ai.IsActiveForCoordination) return;
@@ -322,9 +318,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         }
     }
 
-    /// <summary>
-    /// Outputs the world-space hitbox bounds of the player.
-    /// </summary>
     public bool GetPlayerHitboxBounds(out Bounds bounds)
     {
         if (!EnsurePlayerReferences())
@@ -343,10 +336,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return true;
     }
 
-    /// <summary>
-    /// Returns true if the 2D (XY) line segment from <paramref name="a"/> to <paramref name="b"/>
-    /// intersects the player's hitbox bounds.
-    /// </summary>
     public bool SegmentIntersectsPlayerHitbox(Vector3 a, Vector3 b, float horizontalPadding = 0.05f)
     {
         if (!GetPlayerHitboxBounds(out Bounds bounds))
@@ -396,10 +385,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return tMax >= tMin && tMax >= 0f && tMin <= 1f;
     }
 
-    /// <summary>
-    /// Returns true if walking directly from <paramref name="fromPos"/> to <paramref name="toPos"/>
-    /// would cut through the player's hitbox (e.g., walking from the right of the player to the left side).
-    /// </summary>
     public bool WouldHorizontalWalkCrossPlayerHitbox(Vector3 fromPos, Vector3 toPos, float horizontalPadding = 0.05f)
     {
         if (!GetPlayerHitboxBounds(out Bounds bounds))
@@ -424,9 +409,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return fromOffset * toOffset < -0.01f;
     }
 
-    /// <summary>
-    /// Returns true if the enemy is currently on a different platform / elevation than the player.
-    /// </summary>
     public bool IsEnemyOnDifferentPlatform(EnemyAI ai)
     {
         if (ai == null || cachedPlayer == null) return false;
@@ -441,6 +423,76 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
         float dy = Mathf.Abs(ai.FeetY - PlayerFeetY);
         return dy > 1.35f;
+    }
+
+    /// <summary>
+    /// Determines whether <paramref name="ai"/> should bypass the <see cref="PlatformEntries"/> graph and target
+    /// the player directly:
+    /// - True if no platform entries exist on the player's current platform, OR
+    /// - True if the line from the player to the active 1 or 2 main entries crosses the enemy's hitbox before
+    ///   reaching the entry (or while within the immediate completion threshold of a just-finished main entry).
+    /// </summary>
+    public bool ShouldEnemyTargetPlayerDirectly(EnemyAI ai)
+    {
+        if (ai == null) return false;
+        if (!EnsurePlayerReferences()) return true;
+
+        PlatformEntries playerPlatform = cachedPlayerPlatformEntries != null
+            ? cachedPlayerPlatformEntries
+            : PlatformEntries.FromCollider(cachedPlayerGroundCollider);
+
+        if (playerPlatform == null || playerPlatform.entries == null || playerPlatform.entries.Count == 0)
+            return true;
+
+        IReadOnlyList<int> activeEntries = cachedPlayerPathfinder.ActiveMainEntryIndices;
+        if (activeEntries == null || activeEntries.Count == 0)
+        {
+            cachedPlayerPathfinder.RefreshMainEntriesForPlatform(playerPlatform);
+            activeEntries = cachedPlayerPathfinder.ActiveMainEntryIndices;
+            if (activeEntries == null || activeEntries.Count == 0)
+                return true;
+        }
+
+        bool onSamePlatform = !IsEnemyOnDifferentPlatform(ai);
+        if (cachedPlayerPathfinder.DoesPlayerToActiveEntriesCrossEnemyHitbox(playerPlatform, ai, onSamePlatform))
+        {
+            return true;
+        }
+
+        // Brief completion handoff zone right as an enemy finishes stepping through its assigned main entry
+        // onto the trunk line; clears automatically if the player moves away so neither condition holds.
+        if (onSamePlatform && ai.HasCompletedPlatformEntry(playerPlatform))
+        {
+            if (IsWithinActiveEntryGraceRadius(ai, playerPlatform, activeEntries, Mathf.Max(1.6f, ai.entryReachDistance * 1.6f)))
+            {
+                return true;
+            }
+            ai.ClearCompletedPlatformEntry(playerPlatform);
+        }
+
+        return false;
+    }
+
+    static bool IsWithinActiveEntryGraceRadius(
+        EnemyAI ai,
+        PlatformEntries playerPlatform,
+        IReadOnlyList<int> activeEntries,
+        float radius)
+    {
+        float rSq = radius * radius;
+        Vector3 pos = ai.transform.position;
+        for (int i = 0; i < activeEntries.Count; i++)
+        {
+            int idx = activeEntries[i];
+            if (idx < 0 || idx >= playerPlatform.entries.Count) continue;
+            Transform tf = playerPlatform.entries[idx];
+            if (tf == null) continue;
+            float dx = pos.x - tf.position.x;
+            float dy = pos.y - tf.position.y;
+            if (dx * dx + dy * dy <= rSq)
+                return true;
+        }
+        return false;
     }
 
     int CountLivingEnemies()
@@ -463,7 +515,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         if (cachedPlayer == null)
         {
-            var pc = Object.FindFirstObjectByType<PlayerCombat>();
+            var pc = Object.FindAnyObjectByType<PlayerCombat>();
             if (pc != null) cachedPlayer = pc.transform;
             else
             {
@@ -487,10 +539,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return cachedPlayer != null && cachedTargetPoints != null && cachedPlayerPathfinder != null;
     }
 
-    /// <summary>
-    /// Assigns initial Player directional targets and computes player-originated evenly distributed
-    /// platform entry paths for all off-platform enemies.
-    /// </summary>
     public void RedistributeTargets()
     {
         targetsNeedRedistribution = false;
@@ -538,8 +586,8 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
         if (tempLiving.Count == 0)
         {
-            tempOffPlatformSet.Clear();
-            cachedPlayerPathfinder.PruneInactiveEnemies(tempOffPlatformSet);
+            tempRoutedSet.Clear();
+            cachedPlayerPathfinder.PruneInactiveEnemies(tempRoutedSet);
             return;
         }
 
@@ -617,10 +665,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return minDistSq;
     }
 
-    /// <summary>
-    /// Refreshes the player-originated paths (through up to 2 nearest main entries on the player's platform,
-    /// with at most 2 platform entries per path) and assigns them to off-platform enemies in evenly distributed order.
-    /// </summary>
     public void RefreshPlatformEntryAssignments(bool forceReshuffleAll)
     {
         RefreshPlatformEntryAssignmentsInternal(forceReshuffleAll, true);
@@ -637,9 +681,10 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
         bool mainEntriesChanged = cachedPlayerPathfinder.RefreshMainEntriesForPlatform(playerPlatform);
         IReadOnlyList<int> activeMainEntries = cachedPlayerPathfinder.ActiveMainEntryIndices;
+        Vector3 playerCenter = cachedPlayerPathfinder.GetPlayerCenter();
 
-        tempOffPlatform.Clear();
-        tempOffPlatformSet.Clear();
+        tempRoutedEnemies.Clear();
+        tempRoutedSet.Clear();
 
         for (int i = registered.Count - 1; i >= 0; i--)
         {
@@ -655,7 +700,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 continue;
             }
 
-            // Preserve active hitbox-avoidance detour until completed
             if (!forceReassignAll &&
                 ai.IsFollowingDetourPlatform &&
                 assignedDetourPlatforms.TryGetValue(ai, out PlatformEntries activeDetour) &&
@@ -665,16 +709,9 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 continue;
             }
 
-            bool onDifferentPlatform = IsEnemyOnDifferentPlatform(ai);
-            bool needsPlayerRoute =
-                onDifferentPlatform &&
-                playerPlatform != null &&
-                activeMainEntries.Count > 0 &&
-                !ai.HasCompletedPlatformEntry(playerPlatform);
-
-            if (!needsPlayerRoute)
+            bool targetDirectly = ShouldEnemyTargetPlayerDirectly(ai);
+            if (targetDirectly)
             {
-                // Enemy is on the player's platform (or no platform entries exist): clear player-drawn entry route
                 assignedEnemyMainEntryIndices.Remove(ai);
                 forbiddenReentryEntries.Remove(ai);
                 cachedPlayerPathfinder.ClearEnemyRoute(ai);
@@ -683,40 +720,56 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     ai.SetAssignedPlatformEntry(null, -1);
                 }
 
-                // Same-platform enemies engage Left/Right directly; detour only if blocked by the player's hitbox
-                if (!onDifferentPlatform && !ai.IsFollowingDetourPlatform && ai.onlyJumpBetweenPlatforms)
+                // When targeting the player directly because the trunk line crossed this enemy's hitbox,
+                // align horizontal target slot to the enemy's current side of the player so it attacks cleanly
+                // without walking through the player's hitbox (detouring only if forced across).
+                if (ai.targetAxis != EnemyTargetAxis.Vertical && !IsEnemyOnDifferentPlatform(ai))
                 {
-                    Vector3 goalPos = ai.assignedTargetTransform != null ? ai.assignedTargetTransform.position : cachedPlayer.position;
-                    if (WouldHorizontalWalkCrossPlayerHitbox(ai.transform.position, goalPos))
+                    PlayerTargetSlot naturalSide = ai.transform.position.x <= playerCenter.x
+                        ? PlayerTargetSlot.Left
+                        : PlayerTargetSlot.Right;
+                    if (!assignedTargetSlots.TryGetValue(ai, out PlayerTargetSlot currSlot) || currSlot != naturalSide)
                     {
-                        TryAssignOtherPlatformRouteDetour(ai, true);
+                        assignedTargetSlots[ai] = naturalSide;
+                        ai.SetAssignedPlayerTarget(naturalSide, cachedTargetPoints.GetTargetTransform(naturalSide));
+                        dirty = true;
                     }
                 }
                 continue;
             }
 
-            tempOffPlatform.Add(ai);
-            tempOffPlatformSet.Add(ai);
+            tempRoutedEnemies.Add(ai);
+            tempRoutedSet.Add(ai);
         }
 
-        cachedPlayerPathfinder.PruneInactiveEnemies(tempOffPlatformSet);
+        cachedPlayerPathfinder.PruneInactiveEnemies(tempRoutedSet);
 
-        int enemyCount = tempOffPlatform.Count;
+        int enemyCount = tempRoutedEnemies.Count;
         int mainSlotCount = activeMainEntries.Count;
         if (enemyCount == 0 || mainSlotCount == 0 || playerPlatform == null)
             return;
 
-        var costMatrix = new float[enemyCount, mainSlotCount];
-        var useSecondMatrix = new bool[enemyCount, mainSlotCount];
-        var secondStepMatrix = new PlatformEntries.EntryWaypointStep[enemyCount, mainSlotCount];
+        // Gather enumerated outward entry sequences for each active main entry
+        var sequencesPerSlot = new IReadOnlyList<List<PlatformEntries.EntryWaypointStep>>[mainSlotCount];
+        var seqCostsPerSlot = new float[mainSlotCount][,];
+        for (int s = 0; s < mainSlotCount; s++)
+        {
+            var seqs = cachedPlayerPathfinder.GetEnumeratedSequencesForMainEntry(playerPlatform, activeMainEntries[s]);
+            sequencesPerSlot[s] = seqs;
+            int seqCount = seqs != null ? seqs.Count : 0;
+            seqCostsPerSlot[s] = new float[enemyCount, Mathf.Max(1, seqCount)];
+        }
+
+        var mainCostMatrix = new float[enemyCount, mainSlotCount];
         var tieBreakOrders = new int[enemyCount];
         var existingMainSlots = new int[enemyCount];
         var assignedMainSlots = new int[enemyCount];
         bool anyUnassigned = false;
+        var tempEnemySeqCosts = new List<float>();
 
         for (int i = 0; i < enemyCount; i++)
         {
-            EnemyAI ai = tempOffPlatform[i];
+            EnemyAI ai = tempRoutedEnemies[i];
             tieBreakOrders[i] = registered.IndexOf(ai);
 
             int existingSlot = -1;
@@ -744,106 +797,140 @@ public class EnemyFlankCoordinator : MonoBehaviour
             for (int s = 0; s < mainSlotCount; s++)
             {
                 int mainEntryIdx = activeMainEntries[s];
-                if (mainEntryIdx == forbiddenEntry)
+                var seqs = sequencesPerSlot[s];
+                int seqCount = seqs != null ? seqs.Count : 0;
+
+                if (mainEntryIdx == forbiddenEntry || seqCount == 0)
                 {
-                    costMatrix[i, s] = float.MaxValue;
-                    useSecondMatrix[i, s] = false;
-                    secondStepMatrix[i, s] = default;
+                    mainCostMatrix[i, s] = float.MaxValue;
+                    for (int q = 0; q < Mathf.Max(1, seqCount); q++)
+                        seqCostsPerSlot[s][i, q] = float.MaxValue;
                     continue;
                 }
 
-                costMatrix[i, s] = cachedPlayerPathfinder.EvaluateBestRouteOption(
+                if (tempEnemySeqCosts.Count < seqCount)
+                {
+                    while (tempEnemySeqCosts.Count < seqCount) tempEnemySeqCosts.Add(float.MaxValue);
+                }
+                var buf = new float[seqCount];
+                float minCost = cachedPlayerPathfinder.EvaluateSequenceCostsForEnemy(
                     playerPlatform,
                     mainEntryIdx,
+                    seqs,
                     ai,
                     enemyCurrentPlatform,
-                    out useSecondMatrix[i, s],
-                    out secondStepMatrix[i, s]);
+                    this,
+                    buf);
+
+                for (int q = 0; q < seqCount; q++)
+                {
+                    seqCostsPerSlot[s][i, q] = buf[q];
+                }
+                mainCostMatrix[i, s] = minCost;
             }
         }
 
-        if (!forceReassignAll && !mainEntriesChanged && !refreshRoutes && !anyUnassigned && !IsExistingSlotDistributionImbalanced(existingMainSlots, mainSlotCount))
-        {
-            return;
-        }
-
+        // Level 1: Evenly distribute all routed enemies across the 1 or 2 active main entries (|count_0 - count_1| <= 1)
         bool preserveExisting = !forceReassignAll && !mainEntriesChanged;
         PlayerPathfinder.AssignEnemiesEvenlyToMainEntries(
             mainSlotCount,
             enemyCount,
-            costMatrix,
+            mainCostMatrix,
             tieBreakOrders,
             existingMainSlots,
             preserveExisting,
             assignedMainSlots);
 
-        Vector3 playerCenter = cachedPlayerPathfinder.GetPlayerCenter();
-
-        for (int i = 0; i < enemyCount; i++)
+        // Level 2: Within each active main entry, evenly distribute its assigned enemies across all available
+        // distinct entry sequences (|count_seq_a - count_seq_b| <= 1 among reachable sequences)
+        var groupIndices = new List<int>(enemyCount);
+        for (int s = 0; s < mainSlotCount; s++)
         {
-            EnemyAI ai = tempOffPlatform[i];
-            int slotOrder = assignedMainSlots[i] >= 0 ? assignedMainSlots[i] : 0;
-            int mainEntryIdx = activeMainEntries[slotOrder];
-
-            bool mainChangedForEnemy =
-                !assignedEnemyMainEntryIndices.TryGetValue(ai, out int prevIdx) ||
-                prevIdx != mainEntryIdx ||
-                ai.CurrentAssignedPlatform != playerPlatform ||
-                ai.assignedPlatformEntryTarget == null;
-
-            assignedEnemyMainEntryIndices[ai] = mainEntryIdx;
-
-            // Align horizontal player target slot (Left vs Right) with the side of the assigned main entry
-            // so once the enemy finishes its platform entry it engages that side directly without crossing the player's hitbox.
-            if (ai.targetAxis != EnemyTargetAxis.Vertical &&
-                mainEntryIdx >= 0 &&
-                mainEntryIdx < playerPlatform.entries.Count &&
-                playerPlatform.entries[mainEntryIdx] != null)
+            groupIndices.Clear();
+            for (int i = 0; i < enemyCount; i++)
             {
-                Vector3 entryPos = playerPlatform.entries[mainEntryIdx].position;
-                PlayerTargetSlot matchingSlot = entryPos.x <= playerCenter.x ? PlayerTargetSlot.Left : PlayerTargetSlot.Right;
-                if (!assignedTargetSlots.TryGetValue(ai, out PlayerTargetSlot currSlot) || currSlot != matchingSlot)
+                int slot = assignedMainSlots[i] >= 0 ? assignedMainSlots[i] : 0;
+                if (slot == s)
+                    groupIndices.Add(i);
+            }
+
+            int groupCount = groupIndices.Count;
+            if (groupCount == 0) continue;
+
+            int mainEntryIdx = activeMainEntries[s];
+            var seqs = sequencesPerSlot[s];
+            int seqCount = seqs != null ? seqs.Count : 0;
+            if (seqCount == 0) continue;
+
+            var groupSeqCosts = new float[groupCount, seqCount];
+            var groupTieBreaks = new int[groupCount];
+            var groupExistingSeq = new int[groupCount];
+            var groupAssignedSeq = new int[groupCount];
+
+            for (int g = 0; g < groupCount; g++)
+            {
+                int enemyIdx = groupIndices[g];
+                EnemyAI ai = tempRoutedEnemies[enemyIdx];
+                groupTieBreaks[g] = tieBreakOrders[enemyIdx];
+                groupExistingSeq[g] = cachedPlayerPathfinder.GetAssignedSequenceIndex(ai, playerPlatform, mainEntryIdx);
+                for (int q = 0; q < seqCount; q++)
                 {
-                    assignedTargetSlots[ai] = matchingSlot;
-                    ai.SetAssignedPlayerTarget(matchingSlot, cachedTargetPoints.GetTargetTransform(matchingSlot));
-                    dirty = true;
+                    groupSeqCosts[g, q] = seqCostsPerSlot[s][enemyIdx, q];
                 }
             }
 
-            if (refreshRoutes || forceReassignAll || mainEntriesChanged || mainChangedForEnemy)
+            PlayerPathfinder.AssignEnemiesEvenlyToMainEntries(
+                seqCount,
+                groupCount,
+                groupSeqCosts,
+                groupTieBreaks,
+                groupExistingSeq,
+                preserveExisting,
+                groupAssignedSeq);
+
+            for (int g = 0; g < groupCount; g++)
             {
-                cachedPlayerPathfinder.BuildAndApplyRouteForEnemy(
-                    ai,
-                    playerPlatform,
-                    slotOrder,
-                    mainEntryIdx,
-                    useSecondMatrix[i, slotOrder],
-                    secondStepMatrix[i, slotOrder]);
+                int enemyIdx = groupIndices[g];
+                EnemyAI ai = tempRoutedEnemies[enemyIdx];
+                int chosenSeqIdx = Mathf.Clamp(groupAssignedSeq[g] >= 0 ? groupAssignedSeq[g] : 0, 0, seqCount - 1);
+
+                bool assignmentChanged =
+                    !assignedEnemyMainEntryIndices.TryGetValue(ai, out int prevMain) ||
+                    prevMain != mainEntryIdx ||
+                    groupExistingSeq[g] != chosenSeqIdx ||
+                    ai.CurrentAssignedPlatform != playerPlatform ||
+                    ai.assignedPlatformEntryTarget == null;
+
+                assignedEnemyMainEntryIndices[ai] = mainEntryIdx;
+
+                // Align horizontal player target slot (Left vs Right) with the side of the assigned main entry
+                if (ai.targetAxis != EnemyTargetAxis.Vertical &&
+                    mainEntryIdx >= 0 &&
+                    mainEntryIdx < playerPlatform.entries.Count &&
+                    playerPlatform.entries[mainEntryIdx] != null)
+                {
+                    Vector3 entryPos = playerPlatform.entries[mainEntryIdx].position;
+                    PlayerTargetSlot matchingSlot = entryPos.x <= playerCenter.x ? PlayerTargetSlot.Left : PlayerTargetSlot.Right;
+                    if (!assignedTargetSlots.TryGetValue(ai, out PlayerTargetSlot currSlot) || currSlot != matchingSlot)
+                    {
+                        assignedTargetSlots[ai] = matchingSlot;
+                        ai.SetAssignedPlayerTarget(matchingSlot, cachedTargetPoints.GetTargetTransform(matchingSlot));
+                        dirty = true;
+                    }
+                }
+
+                if (refreshRoutes || forceReassignAll || mainEntriesChanged || assignmentChanged)
+                {
+                    cachedPlayerPathfinder.BuildAndApplySequenceForEnemy(
+                        ai,
+                        playerPlatform,
+                        s,
+                        mainEntryIdx,
+                        chosenSeqIdx,
+                        seqs[chosenSeqIdx]);
+                }
             }
         }
-    }
-
-    static bool IsExistingSlotDistributionImbalanced(int[] existingSlots, int mainSlotCount)
-    {
-        if (mainSlotCount <= 1 || existingSlots == null || existingSlots.Length == 0)
-            return false;
-
-        var counts = new int[mainSlotCount];
-        for (int i = 0; i < existingSlots.Length; i++)
-        {
-            int s = existingSlots[i];
-            if (s < 0 || s >= mainSlotCount) return true;
-            counts[s]++;
-        }
-
-        int min = counts[0];
-        int max = counts[0];
-        for (int s = 1; s < mainSlotCount; s++)
-        {
-            if (counts[s] < min) min = counts[s];
-            if (counts[s] > max) max = counts[s];
-        }
-        return (max - min) > 1;
     }
 
     int GetForbiddenEntryIndex(EnemyAI ai, PlatformEntries platform, int activeSlotCount)
@@ -855,10 +942,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return -1;
     }
 
-    /// <summary>
-    /// Assigns a 1-hop platform detour when a same-platform enemy is blocked from walking to its assigned side
-    /// by the player's hitbox and cannot vault over the player.
-    /// </summary>
     public bool TryAssignOtherPlatformRouteDetour(EnemyAI requester, bool allowOnShortPlatformForHitboxAvoidance = false)
     {
         if (requester == null || !requester.IsActiveForCoordination || requester.IsFollowingDetourPlatform)
@@ -1031,10 +1114,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return count;
     }
 
-    /// <summary>
-    /// Called by <see cref="EnemyAI"/> once it reaches or lands on its assigned detour platform,
-    /// marking it visited and immediately routing the enemy via the player's evenly distributed paths.
-    /// </summary>
     public void OnEnemyCompletedDetourPlatform(EnemyAI ai, PlatformEntries detourPlatform)
     {
         if (ai == null) return;
@@ -1055,10 +1134,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         RefreshPlatformEntryAssignments(false);
     }
 
-    /// <summary>
-    /// Returns the assigned flank side (-1 left, +1 right), slot index (0 = front),
-    /// and desired world X position for the requesting enemy.
-    /// </summary>
     public bool TryGetSurroundTarget(EnemyAI requester, Transform player, out int assignedSide, out int slotIndex, out float targetX)
     {
         if (player != null && cachedPlayer == null) cachedPlayer = player;
@@ -1096,10 +1171,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return false;
     }
 
-    /// <summary>
-    /// Computes a soft horizontal repulsion velocity from nearby living allies so enemies
-    /// do not overlap on the same X coordinate.
-    /// </summary>
     public float ComputeHorizontalSeparation(EnemyAI requester, float radius, float weight)
     {
         if (requester == null || radius <= 0.01f || weight <= 0f) return 0f;
@@ -1129,10 +1200,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return push;
     }
 
-    /// <summary>
-    /// Checks whether the given side (-1 or +1) of the player has enough horizontal space
-    /// before hitting a wall.
-    /// </summary>
     public bool HasSideClearance(Vector3 playerPos, int side, float requiredDist)
     {
         Vector3 origin = playerPos + Vector3.up * wallCheckHeightOffset;

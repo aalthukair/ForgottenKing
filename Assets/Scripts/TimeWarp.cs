@@ -175,7 +175,11 @@ public class TimeWarp : MonoBehaviour
         TimeWarpFX.OnExit(transform.position);
         if (audioFX != null) audioFX.PlayWarpExit();
 
-        if (markedEnemy != null && markedEnemy.IsDead) markedEnemy = null;
+        if (markedEnemy != null && (markedEnemy.IsDead || markedEnemy.IsUntargetable))
+        {
+            markedEnemy.SetMarked(false);
+            markedEnemy = null;
+        }
 
         if (executeTeleport && markedEnemy != null && !executing)
         {
@@ -213,7 +217,7 @@ public class TimeWarp : MonoBehaviour
         if (TimeController.Instance != null) TimeController.Instance.RequestExecutionScale(executionTimeScale);
 
         Enemy target = markedEnemy;
-        if (target != null && !target.IsDead)
+        if (target != null && !target.IsDead && !target.IsUntargetable)
         {
             // Only counter-hit if the enemy was ALREADY visibly in the middle of an active attack
             // (drawing/swinging its blade after the red pulse telegraph) before the teleport zip began.
@@ -344,7 +348,7 @@ public class TimeWarp : MonoBehaviour
 
         foreach (var e in Object.FindObjectsByType<Enemy>())
         {
-            if (e.IsDead) continue;
+            if (e.IsDead || e.IsUntargetable) continue;
             Vector3 toEnemy = e.transform.position - transform.position;
             toEnemy.z = 0f;
             float distSqr = toEnemy.sqrMagnitude;
@@ -369,7 +373,7 @@ public class TimeWarp : MonoBehaviour
     void OnWarpClick()
     {
         UpdateHoveredEnemy();
-        if (markedEnemy == null || markedEnemy.IsDead || executing) return;
+        if (markedEnemy == null || markedEnemy.IsDead || markedEnemy.IsUntargetable || executing) return;
 
         requireRightClickRelease = true;
         ExitSlow(true);
@@ -398,7 +402,7 @@ public class TimeWarp : MonoBehaviour
 
         foreach (var e in Object.FindObjectsByType<Enemy>())
         {
-            if (e.IsDead) continue;
+            if (e.IsDead || e.IsUntargetable) continue;
 
             // Enemy must be within actionRadius of the player
             var toEnemy = e.transform.position - transform.position;
@@ -434,8 +438,11 @@ public class TimeWarp : MonoBehaviour
 
     void SetHighlightedEnemy(Enemy e)
     {
-        if (markedEnemy != null && markedEnemy.IsDead)
+        if (markedEnemy != null && (markedEnemy.IsDead || markedEnemy.IsUntargetable))
+        {
+            markedEnemy.SetMarked(false);
             markedEnemy = null;
+        }
 
         if (markedEnemy == e) return;
         if (markedEnemy != null) markedEnemy.SetMarked(false);

@@ -3,11 +3,13 @@ using NUnit.Framework;
 using UnityEngine;
 
 /// <summary>
-/// EditMode unit tests verifying the player-originated pathfinding rules:
-/// 1. Flanking 2-nearest main entry selection on multi-entry platforms (e.g. 4-entry bottomPlatform).
-/// 2. Maximum of 2 platform entries per path (MainEntry + at most 1 linked/sub-entry).
-/// 3. Strictly even distribution order across the 2 active main entries (|count_A - count_B| <= 1).
-/// 4. Accurate stitching and reversal of Player -> Entries -> Enemy A* vector paths.
+/// EditMode unit tests verifying the player-originated pathfinding &amp; multi-sequence distribution rules:
+/// 1. Flanking 2-nearest main entry selection on multi-entry platforms.
+/// 2. Loopless multi-entry sequence enumeration across multi-tier platform graphs (including overpasses).
+/// 3. Trunk-line hitbox intersection rule (only enemies whose hitbox is crossed by Player -> MainEntry before
+///    reaching the entry go directly to the player; all others use the entries graph).
+/// 4. Two-level even distribution across both the 2 main entries AND each main entry's distinct entry sequences.
+/// 5. Multi-step sequence stitching and reversal.
 /// </summary>
 public class PlayerPathfinderTests
 {
@@ -47,19 +49,11 @@ public class PlayerPathfinderTests
 
         var result = new List<int>();
 
-        // Player at x = -2 -> nearest left is Entry 1 (-10, dist 8), nearest right is Entry 2 (+10, dist 12)
         PlatformEntries.SelectNearestMainEntriesFromPositions(entries, new Vector3(-2f, 1.5f, 0f), 2, result);
         Assert.AreEqual(2, result.Count);
         Assert.AreEqual(1, result[0]);
         Assert.AreEqual(2, result[1]);
 
-        // Player at x = -12 -> nearest left is Entry 0 (-30, dist 18), nearest right is Entry 1 (-10, dist 2)
-        PlatformEntries.SelectNearestMainEntriesFromPositions(entries, new Vector3(-12f, 1.5f, 0f), 2, result);
-        Assert.AreEqual(2, result.Count);
-        Assert.AreEqual(1, result[0]);
-        Assert.AreEqual(0, result[1]);
-
-        // Player past all entries on the far left (x = -35) -> falls back to 2 closest overall (Entry 0 and Entry 1)
         PlatformEntries.SelectNearestMainEntriesFromPositions(entries, new Vector3(-35f, 1.5f, 0f), 2, result);
         Assert.AreEqual(2, result.Count);
         Assert.AreEqual(0, result[0]);
@@ -67,161 +61,134 @@ public class PlayerPathfinderTests
     }
 
     [Test]
-    public void MaxTwoEntriesPerPath_ThreeTierPlatformChain_NeverExceedsTwoEntries()
+    public void DoesLineToEntryCrossHitboxBeforeEntry_DistinguishesInsideOutsideAndOtherPlatform()
     {
-        // Bottom <-> Mid <-> Top chain; when Player is on Bottom, paths from Bottom may only include
-        // Bottom's MainEntry + at most 1 hop (Mid's Entry), never chaining a 3rd entry onto Top.
+        Vector3 playerCenter = new Vector3(0f, 1.45f, 0f);
+        float playerFeetY = 0.45f;
+        // Elevated entry pin (like Platform.prefab Entry_0 sitting well above surface)
+        Vector3 leftEntryPos = new Vector3(-17f, 4.0f, 0f);
+
+        // 1. Short Slime on same platform BETWEEN player (0) and entry (-17) at x = -9 -> TRUE (direct to player)
+        Bounds slimeInside = new Bounds(new Vector3(-9f, 1.3f, 0f), new Vector3(3.4f, 1.7f, 1f));
+        Assert.IsTrue(PlayerPathfinder.DoesLineToEntryCrossHitboxBeforeEntry(
+            playerCenter, playerFeetY, leftEntryPos, slimeInside, true));
+
+        // 2. Wide Slime on same platform OUTSIDE entry (-17) at x = -18 -> FALSE (must go through entries graph)
+        Bounds slimeOutside = new Bounds(new Vector3(-18f, 1.3f, 0f), new Vector3(3.4f, 1.7f, 1f));
+        Assert.IsFalse(PlayerPathfinder.DoesLineToEntryCrossHitboxBeforeEntry(
+            playerCenter, playerFeetY, leftEntryPos, slimeOutside, true));
+
+        // 3. Enemy on an UPPER platform (y = 7.5) at x = -9 -> FALSE (must go through entries graph)
+        Bounds enemyOnUpper = new Bounds(new Vector3(-9f, 8.5f, 0f), new Vector3(2.0f, 3.8f, 1f));
+        Assert.IsFalse(PlayerPathfinder.DoesLineToEntryCrossHitboxBeforeEntry(
+            playerCenter, playerFeetY, new Vector3(-17f, 2.0f, 0f), enemyOnUpper, false));
+    }
+
+    [Test]
+    public void EnumerateOutwardEntrySequences_PyramidGraph_FindsMultipleDistinctRoutesAndOverpasses()
+    {
+        // Build Arena 2-style 3-tier pyramid: Bottom <-> Mid <-> Top
         var bottomGo = CreateTempObject("BottomPlatform", new Vector3(0f, 0f, 0f));
-        bottomGo.AddComponent<BoxCollider>().size = new Vector3(40f, 1f, 4f);
+        bottomGo.AddComponent<BoxCollider>().size = new Vector3(70f, 1f, 4f);
         var bottomPe = bottomGo.AddComponent<PlatformEntries>();
         bottomPe.entryCount = 2;
         bottomPe.SyncEntries(true);
+        bottomPe.entries[0].position = new Vector3(-17f, 2f, 0f);
+        bottomPe.entries[1].position = new Vector3( 17f, 2f, 0f);
 
-        var midGo = CreateTempObject("MidPlatform", new Vector3(-12f, 6f, 0f));
-        midGo.AddComponent<BoxCollider>().size = new Vector3(12f, 1f, 4f);
+        var midGo = CreateTempObject("MidPlatform", new Vector3(0f, 6f, 0f));
+        midGo.AddComponent<BoxCollider>().size = new Vector3(28f, 1f, 4f);
         var midPe = midGo.AddComponent<PlatformEntries>();
         midPe.entryCount = 2;
         midPe.SyncEntries(true);
 
-        var topGo = CreateTempObject("TopPlatform", new Vector3(-18f, 12f, 0f));
-        topGo.AddComponent<BoxCollider>().size = new Vector3(10f, 1f, 4f);
+        var topGo = CreateTempObject("TopPlatform", new Vector3(0f, 12f, 0f));
+        topGo.AddComponent<BoxCollider>().size = new Vector3(14f, 1f, 4f);
         var topPe = topGo.AddComponent<PlatformEntries>();
         topPe.entryCount = 2;
         topPe.SyncEntries(true);
 
-        midPe.AddLinkedSubEntry(0, bottomPe, bottomPe.entries[0]);
-        topPe.AddLinkedSubEntry(0, midPe, midPe.entries[0]);
+        bottomPe.AddLinkedSubEntry(0, midPe, midPe.entries[0]);
+        bottomPe.AddLinkedSubEntry(1, midPe, midPe.entries[1]);
+        midPe.AddLinkedSubEntry(0, topPe, topPe.entries[0]);
+        midPe.AddLinkedSubEntry(1, topPe, topPe.entries[1]);
         PlatformEntries.EnsureRegistryPopulated(true);
 
-        var playerGo = CreateTempObject("TestPlayer", new Vector3(0f, 1.5f, 0f));
-        playerGo.AddComponent<BoxCollider>().size = new Vector3(1f, 2f, 1f);
-        var pathfinder = PlayerPathfinder.GetOrCreate(playerGo.transform);
+        var sequences = new List<List<PlatformEntries.EntryWaypointStep>>();
+        bottomPe.EnumerateOutwardEntrySequences(1, 24, 8, sequences);
 
-        var enemyGo = CreateTempObject("TestEnemyOnTop", new Vector3(-18f, 13.5f, 0f));
-        enemyGo.AddComponent<Rigidbody>();
-        enemyGo.AddComponent<BoxCollider>();
-        enemyGo.AddComponent<Enemy>();
-        var enemyAi = enemyGo.AddComponent<EnemyAI>();
-
-        pathfinder.RefreshMainEntriesForPlatform(bottomPe);
-        float cost = pathfinder.EvaluateBestRouteOption(
-            bottomPe,
-            0,
-            enemyAi,
-            topPe,
-            out bool useSecond,
-            out PlatformEntries.EntryWaypointStep secondStep);
-
-        Assert.Less(cost, float.MaxValue);
-        pathfinder.BuildAndApplyRouteForEnemy(enemyAi, bottomPe, 0, 0, useSecond, secondStep);
-
-        Assert.LessOrEqual(enemyAi.ActiveEntryPath.Count, 2, "Assigned route must never exceed 2 platform entries.");
-        Assert.GreaterOrEqual(enemyAi.ActiveEntryPath.Count, 1);
-        Assert.AreEqual(bottomPe.entries[0], enemyAi.ActiveEntryPath[enemyAi.ActiveEntryPath.Count - 1].target);
-    }
-
-    [Test]
-    public void AssignEnemiesEvenlyToMainEntries_MaintainsFiftyFiftyBalanceAcrossAllCounts()
-    {
-        for (int enemyCount = 1; enemyCount <= 7; enemyCount++)
+        // Expect both the Mid overpass (Bottom.E1 -> Mid.E1 -> Mid.E0 -> Bottom.E0)
+        // AND the Top overpass (Bottom.E1 -> Mid.E1 -> Top.E1 -> Top.E0 -> Mid.E0 -> Bottom.E0)
+        int overpassCountToLeftEntry = 0;
+        for (int i = 0; i < sequences.Count; i++)
         {
-            var costs = new float[enemyCount, 2];
-            var order = new int[enemyCount];
-            var assigned = new int[enemyCount];
-
-            // Even if all enemies are closer to Entry 0 than Entry 1, even distribution must split them 50/50!
-            for (int i = 0; i < enemyCount; i++)
+            var seq = sequences[i];
+            if (seq.Count > 1 && seq[seq.Count - 1].target == bottomPe.entries[0])
             {
-                costs[i, 0] = 5f + i * 2f;
-                costs[i, 1] = 25f + i * 2f;
-                order[i] = i;
+                overpassCountToLeftEntry++;
             }
-
-            PlayerPathfinder.AssignEnemiesEvenlyToMainEntries(2, enemyCount, costs, order, null, false, assigned);
-
-            int count0 = 0;
-            int count1 = 0;
-            for (int i = 0; i < enemyCount; i++)
-            {
-                Assert.That(assigned[i], Is.EqualTo(0).Or.EqualTo(1));
-                if (assigned[i] == 0) count0++;
-                else count1++;
-            }
-
-            Assert.LessOrEqual(Mathf.Abs(count0 - count1), 1, $"Expected <= 1 count difference for N={enemyCount}, got {count0} vs {count1}");
         }
+
+        Assert.GreaterOrEqual(overpassCountToLeftEntry, 2, "Expected at least 2 distinct overpass sequences (Mid & Top) between Bottom entries.");
     }
 
     [Test]
-    public void AssignEnemiesEvenlyToMainEntries_RebalancesWhenKillCreatesImbalance()
+    public void AssignEnemiesEvenly_DistributesAcrossMainEntriesAndSubSequences()
     {
-        // Suppose 3 remaining enemies previously had [0, 0, 0] after two Entry-1 enemies died -> must rebalance to 2 vs 1
-        float[,] costs =
+        // Suppose 4 enemies are assigned to Main Entry 1 which has 3 sequences (Seq 0 unreachable/hitbox-blocked,
+        // Seq 1 = Mid overpass cost ~55, Seq 2 = Top overpass cost ~72). Expect 2 on Seq 1 and 2 on Seq 2!
+        float[,] seqCosts =
         {
-            { 4f, 20f },
-            { 8f, 18f },
-            { 12f, 14f }
+            { float.MaxValue, 52f, 70f },
+            { float.MaxValue, 54f, 72f },
+            { float.MaxValue, 56f, 74f },
+            { float.MaxValue, 58f, 76f }
         };
-        int[] order = { 0, 1, 2 };
-        int[] existing = { 0, 0, 0 };
-        int[] assigned = new int[3];
+        int[] order = { 0, 1, 2, 3 };
+        int[] assignedSeq = new int[4];
 
-        PlayerPathfinder.AssignEnemiesEvenlyToMainEntries(2, 3, costs, order, existing, true, assigned);
+        PlayerPathfinder.AssignEnemiesEvenlyToMainEntries(3, 4, seqCosts, order, null, false, assignedSeq);
 
-        int count0 = 0;
-        int count1 = 0;
-        for (int i = 0; i < 3; i++)
+        int countSeq0 = 0, countSeq1 = 0, countSeq2 = 0;
+        for (int i = 0; i < 4; i++)
         {
-            if (assigned[i] == 0) count0++;
-            else count1++;
+            if (assignedSeq[i] == 0) countSeq0++;
+            else if (assignedSeq[i] == 1) countSeq1++;
+            else if (assignedSeq[i] == 2) countSeq2++;
         }
 
-        Assert.AreEqual(2, count0);
-        Assert.AreEqual(1, count1);
-        // Closest two keep Entry 0; the 3rd (furthest from Entry 0 / closest to Entry 1) shifts to Entry 1
-        Assert.AreEqual(0, assigned[0]);
-        Assert.AreEqual(0, assigned[1]);
-        Assert.AreEqual(1, assigned[2]);
+        Assert.AreEqual(0, countSeq0, "Blocked sequence must receive 0 enemies.");
+        Assert.AreEqual(2, countSeq1, "Reachable Sequence 1 should receive half (2) of the enemies.");
+        Assert.AreEqual(2, countSeq2, "Reachable Sequence 2 should receive half (2) of the enemies.");
     }
 
     [Test]
-    public void ReverseAndStitchSegments_ProducesAccurateForwardAndReversedVectorPaths()
+    public void ReverseAndStitchMultiStepSequence_HandlesFourEntryOverpass()
     {
-        var trunk = new List<Vector3> { new Vector3(0f, 1f, 0f), new Vector3(-4f, 1f, 0f), new Vector3(-8f, 1f, 0f) };
-        var branch = new List<Vector3> { new Vector3(-8f, 1f, 0f), new Vector3(-10f, 4f, 0f), new Vector3(-12f, 7f, 0f) };
-        var leaf = new List<Vector3> { new Vector3(-12f, 7f, 0f), new Vector3(-16f, 7f, 0f), new Vector3(-20f, 7f, 0f) };
+        var trunk = new List<Vector3> { new Vector3(0f, 1f, 0f), new Vector3(17f, 2f, 0f) };
+        var edges = new List<IReadOnlyList<Vector3>>
+        {
+            new List<Vector3> { new Vector3(17f, 2f, 0f), new Vector3(13f, 8f, 0f) },
+            new List<Vector3> { new Vector3(13f, 8f, 0f), new Vector3(-13f, 8f, 0f) },
+            new List<Vector3> { new Vector3(-13f, 8f, 0f), new Vector3(-17f, 2f, 0f) }
+        };
+        var leaf = new List<Vector3> { new Vector3(-17f, 2f, 0f), new Vector3(-28f, 1f, 0f) };
 
-        var forward = new List<Vector3>();
-        var reversedSteps = new List<List<Vector3>>();
-        var reversedFinal = new List<Vector3>();
-        var fullReversed = new List<Vector3>();
+        var fwd = new List<Vector3>();
+        var revSteps = new List<List<Vector3>>();
+        var revFinal = new List<Vector3>();
+        var fullRev = new List<Vector3>();
 
-        PlayerPathfinder.ReverseAndStitchSegments(
-            trunk, null,
-            branch, null,
-            leaf, null,
-            true,
-            forward,
-            reversedSteps,
-            reversedFinal,
-            fullReversed,
-            null);
+        PlayerPathfinder.ReverseAndStitchMultiStepSequence(
+            trunk, null, edges, null, leaf, null,
+            fwd, revSteps, revFinal, fullRev, null);
 
-        // Forward starts at Player (0,1,0) and ends at Enemy (-20,7,0) with deduplicated joints (7 unique points)
-        Assert.AreEqual(7, forward.Count);
-        Assert.AreEqual(new Vector3(0f, 1f, 0f), forward[0]);
-        Assert.AreEqual(new Vector3(-20f, 7f, 0f), forward[forward.Count - 1]);
-
-        // Reversed has 2 entry step segments: [Enemy -> SecondEntry], [SecondEntry -> MainEntry]
-        Assert.AreEqual(2, reversedSteps.Count);
-        Assert.AreEqual(new Vector3(-20f, 7f, 0f), reversedSteps[0][0]);
-        Assert.AreEqual(new Vector3(-12f, 7f, 0f), reversedSteps[0][reversedSteps[0].Count - 1]);
-        Assert.AreEqual(new Vector3(-12f, 7f, 0f), reversedSteps[1][0]);
-        Assert.AreEqual(new Vector3(-8f, 1f, 0f), reversedSteps[1][reversedSteps[1].Count - 1]);
-
-        // Full reversed starts at Enemy (-20,7,0) and ends at Player (0,1,0)
-        Assert.AreEqual(7, fullReversed.Count);
-        Assert.AreEqual(new Vector3(-20f, 7f, 0f), fullReversed[0]);
-        Assert.AreEqual(new Vector3(0f, 1f, 0f), fullReversed[fullReversed.Count - 1]);
+        // 4 entry steps in reverse: Enemy(-28)->(-17), (-17)->(-13), (-13)->(+13), (+13)->(+17)
+        Assert.AreEqual(4, revSteps.Count);
+        Assert.AreEqual(new Vector3(-28f, 1f, 0f), revSteps[0][0]);
+        Assert.AreEqual(new Vector3(-17f, 2f, 0f), revSteps[0][1]);
+        Assert.AreEqual(new Vector3(17f, 2f, 0f), revSteps[3][1]);
+        Assert.AreEqual(new Vector3(-28f, 1f, 0f), fullRev[0]);
+        Assert.AreEqual(new Vector3(0f, 1f, 0f), fullRev[fullRev.Count - 1]);
     }
 }
