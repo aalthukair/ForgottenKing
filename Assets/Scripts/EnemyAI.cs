@@ -3,13 +3,13 @@ using UnityEngine;
 using Pathfinding;
 
 /// <summary>
-/// Autonomous AI for the Martial Hero enemy:
-/// - Maintains a Priority Target Queue:
-///   1. Priority 0 (Platform Entry): If on a different platform from the player, ALWAYS targets the assigned PlatformEntries
-///      approach path first (prioritizing the shortest route to the player while avoiding >= X% path overlap with other enemies).
-///   2. Priority 1 (Player Directional Target): Once the platform entry is reached/dequeued (or on the same platform),
-///      targets the assigned Player directional point (Left/Right for Horizontal enemies, Top/Down for Vertical).
-/// - Ensures no more than one enemy follows the same path when overlap >= X% (EnemyFlankCoordinator.samePathThresholdPercent).
+/// Autonomous AI for the Martial Hero / Slime enemy:
+/// - Passive A* receiver: never initiates or draws its own A* searches toward the player.
+/// - Receives reversed player-originated paths from <see cref="PlayerPathfinder"/> / <see cref="EnemyFlankCoordinator"/>:
+///   1. Priority 0 (Platform Entry Route): Follows at most 2 platform entries in reverse (<c>[SecondEntry] -&gt; MainEntry</c>)
+///      along the reversed A* <c>vectorPath</c> waypoints, jumping/dropping at entry landmarks.
+///   2. Priority 1 (Player Directional Target): Once on the player's platform, engages the assigned
+///      Player directional point (Left/Right for Horizontal enemies, Top/Down for Vertical).
 /// - Walks toward the active queued target when near; jumps and dashes when far away.
 /// - Uses Attack1 (1 damage) in melee range, and Attack2 while jumping toward the player.
 /// </summary>
@@ -18,63 +18,13 @@ using Pathfinding;
 [RequireComponent(typeof(BoxCollider))]
 public class EnemyAI : MonoBehaviour
 {
-    /// <summary>
-    /// Custom A* traversal provider that penalizes nodes shared with another enemy's path
-    /// whenever path similarity exceeded <see cref="samePathThresholdPercent"/>.
-    /// </summary>
-    class SharedPathPenaltyProvider : ITraversalProvider
-    {
-        readonly Dictionary<GraphNode, uint> nodePenalties = new Dictionary<GraphNode, uint>();
-
-        public bool HasPenalties => nodePenalties.Count > 0;
-
-        public void Clear()
-        {
-            nodePenalties.Clear();
-        }
-
-        public void AddPenalties(HashSet<GraphNode> nodes, uint penaltyPerNode)
-        {
-            if (nodes == null || penaltyPerNode == 0) return;
-            foreach (GraphNode node in nodes)
-            {
-                if (node == null) continue;
-                if (nodePenalties.TryGetValue(node, out uint current))
-                    nodePenalties[node] = current + penaltyPerNode;
-                else
-                    nodePenalties[node] = penaltyPerNode;
-            }
-        }
-
-        public bool CanTraverse(Path path, GraphNode node)
-        {
-            return DefaultITraversalProvider.CanTraverse(path, node);
-        }
-
-        public uint GetTraversalCost(Path path, GraphNode node)
-        {
-            uint baseCost = DefaultITraversalProvider.GetTraversalCost(path, node);
-            if (node != null && nodePenalties.TryGetValue(node, out uint extra))
-            {
-                return baseCost + extra;
-            }
-            return baseCost;
-        }
-    }
-
-    [Header("Target & Path Diversity")]
+    [Header("Target & Reversed Path Following")]
     [Tooltip("Which directional targets on the player this enemy can be assigned to (Enemy 1 = Horizontal: Left or Right).")]
     public EnemyTargetAxis targetAxis = EnemyTargetAxis.Horizontal;
-    [Tooltip("Fallback overlap percentage if no EnemyFlankCoordinator is present; overridden by EnemyFlankCoordinator.samePathThresholdPercent when coordinated.")]
-    [Range(0f, 100f)]
-    public float samePathThresholdPercent = 90f;
-    [Tooltip("Traversal cost penalty added to shared path nodes when rerouting away from a duplicate path.")]
-    public uint sharedPathNodePenalty = 15000;
-    [Tooltip("Maximum alternate path recalculation attempts per cycle when avoiding an identical path.")]
-    [Range(1, 5)]
-    public int maxAlternatePathRetries = 2;
     [Tooltip("Distance threshold to consider a queued PlatformEntries point reached and dequeue it.")]
     public float entryReachDistance = 1.25f;
+    [Tooltip("Distance threshold to advance to the next reversed A* waypoint along the current approach segment.")]
+    public float astarWaypointReachDistance = 0.75f;
 
     [Header("Priority Target Queue (Read-Only)")]
     [Tooltip("The active head of the priority queue currently fed into AIDestinationSetter.target.")]
@@ -176,19 +126,15 @@ public class EnemyAI : MonoBehaviour
 
     PlatformEntries currentAssignedPlatform;
     int currentAssignedEntryIndex = -1;
-    readonly List<PlatformEntries.EntryWaypointStep> assignedEntryPath = new List<PlatformEntries.EntryWaypointStep>();
+    readonly List<PlatformEntries.EntryWaypointStep> assignedEntryPath = new List<PlatformEntries.EntryWaypointStep>(2);
+    readonly List<List<Vector3>> stepAstarWaypoints = new List<List<Vector3>>(2);
     int activeEntryStepIndex;
+    int activeStepWaypointIndex;
     readonly HashSet<PlatformEntries> completedPlatformEntries = new HashSet<PlatformEntries>();
     readonly List<Transform> priorityTargetQueue = new List<Transform>(2);
 
-    readonly SharedPathPenaltyProvider traversalPenaltyProvider = new SharedPathPenaltyProvider();
-    readonly HashSet<GraphNode> overlappingNodesBuffer = new HashSet<GraphNode>();
-    int currentRerouteRetries;
-    bool isReroutingDuplicatePath;
-    bool pendingDuplicatePathReroute;
     bool isFollowingDetourPlatform;
     PlatformEntries detourAvoidPlatform;
-    bool pendingSamePathDetour;
 
     bool grounded = true;
     public bool IsGrounded => grounded;
@@ -245,21 +191,13 @@ public class EnemyAI : MonoBehaviour
         destSetter = GetComponent<AIDestinationSetter>();
         seeker = GetComponent<Seeker>();
         astarAI = GetComponent<IAstarAI>();
-        if (astarAI != null) astarAI.canMove = false;
+        ConfigurePassiveAstarReceiver();
         FindTarget();
     }
 
     void OnEnable()
     {
-        if (astarAI == null) astarAI = GetComponent<IAstarAI>();
-        if (astarAI != null) astarAI.canMove = false;
-
-        if (seeker == null) seeker = GetComponent<Seeker>();
-        if (seeker != null)
-        {
-            seeker.preProcessPath += OnPreProcessPath;
-            seeker.postProcessPath += OnPostProcessPath;
-        }
+        ConfigurePassiveAstarReceiver();
 
         if (Application.isPlaying)
         {
@@ -269,10 +207,9 @@ public class EnemyAI : MonoBehaviour
 
     void OnDisable()
     {
-        if (seeker != null)
+        if (astarAI != null)
         {
-            seeker.preProcessPath -= OnPreProcessPath;
-            seeker.postProcessPath -= OnPostProcessPath;
+            astarAI.SetPath(null);
         }
 
         if (Application.isPlaying)
@@ -283,6 +220,7 @@ public class EnemyAI : MonoBehaviour
 
     void Start()
     {
+        ConfigurePassiveAstarReceiver();
         UpdateGrounded();
         if (Application.isPlaying)
         {
@@ -290,47 +228,36 @@ public class EnemyAI : MonoBehaviour
         }
     }
 
-    void OnPreProcessPath(Path p)
+    /// <summary>
+    /// Ensures this enemy never initiates autonomous A* searches or draws enemy-side A* gizmos;
+    /// paths are computed outward from the Player by <see cref="PlayerPathfinder"/> and pushed here in reverse.
+    /// </summary>
+    void ConfigurePassiveAstarReceiver()
     {
-        if (p == null) return;
-        if (!isReroutingDuplicatePath)
+        if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
+        if (destSetter != null)
         {
-            // Fresh repath cycle: clear old temporary shared-path penalties so paths don't degrade over time
-            currentRerouteRetries = 0;
-            traversalPenaltyProvider.Clear();
+            destSetter.target = null;
+            destSetter.enabled = false;
         }
-        if (traversalPenaltyProvider.HasPenalties)
+
+        if (seeker == null) seeker = GetComponent<Seeker>();
+        if (seeker != null)
         {
-            p.traversalProvider = traversalPenaltyProvider;
+            seeker.CancelCurrentPathRequest();
+            seeker.drawGizmos = false;
         }
-    }
 
-    void OnPostProcessPath(Path p)
-    {
-        if (p == null || p.error || p.path == null || p.path.Count == 0) return;
-
-        var coordinator = EnemyFlankCoordinator.Instance;
-        if (coordinator == null) return;
-
-        overlappingNodesBuffer.Clear();
-        bool isSamePath = coordinator.TryCheckAndRegisterPath(
-            this,
-            p.path,
-            coordinator.samePathThresholdPercent,
-            overlappingNodesBuffer,
-            out bool shouldDetour);
-
-        if (isSamePath && shouldDetour && !isFollowingDetourPlatform)
+        if (astarAI == null) astarAI = GetComponent<IAstarAI>();
+        if (astarAI != null)
         {
-            // Defer detour assignment to Update() so we never replace seeker.path mid-callback
-            pendingSamePathDetour = true;
-        }
-        else if (isSamePath && overlappingNodesBuffer.Count > 0 && currentRerouteRetries < maxAlternatePathRetries)
-        {
-            currentRerouteRetries++;
-            traversalPenaltyProvider.AddPenalties(overlappingNodesBuffer, sharedPathNodePenalty * (uint)currentRerouteRetries);
-            // Defer SearchPath() to Update() so we never replace seeker.path mid-callback inside Seeker.OnPathComplete
-            pendingDuplicatePathReroute = true;
+            astarAI.canMove = false;
+            astarAI.canSearch = false;
+            if (astarAI is AIPath aiPath)
+            {
+                aiPath.autoRepath.mode = AutoRepathPolicy.Mode.Never;
+                aiPath.alwaysDrawGizmos = false;
+            }
         }
     }
 
@@ -358,67 +285,93 @@ public class EnemyAI : MonoBehaviour
     }
 
     /// <summary>
-    /// Sets Priority 0 in the target queue using a pre-resolved waypoint path from <see cref="EnemyFlankCoordinator"/>,
-    /// preserving K-shortest diverse routes without re-collapsing to the single shortest route.
+    /// Applies a reversed player-originated route (at most 2 platform entries: <c>[SecondEntry, MainEntry]</c>
+    /// or <c>[MainEntry]</c>) along with per-step reversed A* waypoints and an optional <see cref="ABPath.FakePath"/>.
     /// </summary>
-    public void SetAssignedPlatformPath(
-        PlatformEntries platform,
-        int entryIndex,
-        IReadOnlyList<PlatformEntries.EntryWaypointStep> resolvedSteps)
+    public void ApplyPlayerAssignedRoute(
+        PlatformEntries playerPlatform,
+        int mainEntryIndex,
+        IReadOnlyList<PlatformEntries.EntryWaypointStep> reversedSteps,
+        IReadOnlyList<List<Vector3>> reversedStepPaths,
+        List<Vector3> fullReversedVectorPath,
+        List<GraphNode> fullReversedNodePath)
     {
         isFollowingDetourPlatform = false;
         detourAvoidPlatform = null;
 
-        if (platform == null || entryIndex < 0)
+        if (playerPlatform == null || mainEntryIndex < 0 || reversedSteps == null || reversedSteps.Count == 0)
         {
             ClearAssignedEntryPath();
             RebuildPriorityQueueAndApplyTarget(true);
             return;
         }
 
-        if (resolvedSteps == null || resolvedSteps.Count == 0)
+        // Check if this enemy has already completed the first step (SecondEntry) of this same main-entry route
+        // so periodic A* refreshes never send the enemy backward to an already-cleared sub-entry.
+        Transform previouslyActiveTarget =
+            (currentAssignedPlatform == playerPlatform &&
+             currentAssignedEntryIndex == mainEntryIndex &&
+             activeEntryStepIndex > 0 &&
+             activeEntryStepIndex < assignedEntryPath.Count)
+                ? assignedEntryPath[activeEntryStepIndex].target
+                : null;
+
+        currentAssignedPlatform = playerPlatform;
+        currentAssignedEntryIndex = mainEntryIndex;
+        assignedEntryPath.Clear();
+        stepAstarWaypoints.Clear();
+
+        // Enforce maximum of 2 platform entries per path
+        int cappedCount = Mathf.Min(2, reversedSteps.Count);
+        int startSourceOffset = reversedSteps.Count - cappedCount;
+        for (int i = 0; i < cappedCount; i++)
         {
-            SetAssignedPlatformEntry(platform, entryIndex);
-            return;
+            int srcIdx = startSourceOffset + i;
+            if (reversedSteps[srcIdx].target == null) continue;
+
+            assignedEntryPath.Add(reversedSteps[srcIdx]);
+            var wpCopy = new List<Vector3>();
+            if (reversedStepPaths != null && srcIdx < reversedStepPaths.Count && reversedStepPaths[srcIdx] != null)
+            {
+                wpCopy.AddRange(reversedStepPaths[srcIdx]);
+            }
+            stepAstarWaypoints.Add(wpCopy);
         }
 
-        // Preserve mid-path progress if the remaining waypoint sequence is already identical
-        if (currentAssignedPlatform == platform &&
-            currentAssignedEntryIndex == entryIndex &&
-            activeEntryStepIndex < assignedEntryPath.Count &&
-            assignedEntryPath.Count - activeEntryStepIndex == resolvedSteps.Count)
+        activeEntryStepIndex = 0;
+        if (previouslyActiveTarget != null)
         {
-            bool identicalRemaining = true;
-            for (int i = 0; i < resolvedSteps.Count; i++)
+            for (int i = 0; i < assignedEntryPath.Count; i++)
             {
-                if (assignedEntryPath[activeEntryStepIndex + i].target != resolvedSteps[i].target)
+                if (assignedEntryPath[i].target == previouslyActiveTarget)
                 {
-                    identicalRemaining = false;
+                    activeEntryStepIndex = i;
                     break;
                 }
             }
-            if (identicalRemaining)
-            {
-                SyncActiveEntryTargetFromPath();
-                RebuildPriorityQueueAndApplyTarget(false);
-                return;
-            }
         }
+        activeStepWaypointIndex = 0;
 
-        currentAssignedPlatform = platform;
-        currentAssignedEntryIndex = entryIndex;
-        activeEntryStepIndex = 0;
-        assignedEntryPath.Clear();
-        for (int i = 0; i < resolvedSteps.Count; i++)
+        if (Application.isPlaying && astarAI != null && fullReversedVectorPath != null && fullReversedVectorPath.Count >= 2)
         {
-            if (resolvedSteps[i].target != null)
-            {
-                assignedEntryPath.Add(resolvedSteps[i]);
-            }
+            ConfigurePassiveAstarReceiver();
+            ABPath fakePath = ABPath.FakePath(fullReversedVectorPath, fullReversedNodePath);
+            astarAI.SetPath(fakePath);
         }
 
         SyncActiveEntryTargetFromPath();
         RebuildPriorityQueueAndApplyTarget(true);
+    }
+
+    /// <summary>
+    /// Sets Priority 0 in the target queue using a pre-resolved waypoint path (capped at 2 entries).
+    /// </summary>
+    public void SetAssignedPlatformPath(
+        PlatformEntries platform,
+        int entryIndex,
+        IReadOnlyList<PlatformEntries.EntryWaypointStep> resolvedSteps)
+    {
+        ApplyPlayerAssignedRoute(platform, entryIndex, resolvedSteps, null, null, null);
     }
 
     /// <summary>
@@ -518,13 +471,19 @@ public class EnemyAI : MonoBehaviour
     void ClearAssignedEntryPath()
     {
         assignedEntryPath.Clear();
+        stepAstarWaypoints.Clear();
         activeEntryWaypoints.Clear();
         activeEntryStepIndex = 0;
+        activeStepWaypointIndex = 0;
         assignedPlatformEntryTarget = null;
         currentAssignedPlatform = null;
         currentAssignedEntryIndex = -1;
         isFollowingDetourPlatform = false;
         detourAvoidPlatform = null;
+        if (astarAI != null && Application.isPlaying)
+        {
+            astarAI.SetPath(null);
+        }
     }
 
     void SyncActiveEntryTargetFromPath()
@@ -616,26 +575,8 @@ public class EnemyAI : MonoBehaviour
         }
 
         Transform nextHead = priorityTargetQueue.Count > 0 ? priorityTargetQueue[0] : null;
-        bool targetChanged = nextHead != currentQueuedTarget;
         currentQueuedTarget = nextHead;
-
-        if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
-        if (destSetter != null && currentQueuedTarget != null && destSetter.target != currentQueuedTarget)
-        {
-            destSetter.target = currentQueuedTarget;
-        }
-
-        if (targetChanged && forceRepathIfChanged)
-        {
-            traversalPenaltyProvider.Clear();
-            currentRerouteRetries = 0;
-            if (astarAI == null) astarAI = GetComponent<IAstarAI>();
-            if (astarAI != null && currentQueuedTarget != null)
-            {
-                astarAI.destination = currentQueuedTarget.position;
-                astarAI.SearchPath();
-            }
-        }
+        ConfigurePassiveAstarReceiver();
     }
 
     /// <summary>
@@ -657,11 +598,13 @@ public class EnemyAI : MonoBehaviour
                 completedPlatformEntries.Clear();
                 EnemyFlankCoordinator.Instance?.OnEnemyCompletedDetourPlatform(this, completedDetour);
             }
-            // If we are on a short player platform during a detour, don't leave it to detour and come back — engage immediately
+            // If we are on the player's platform during a detour and can engage without cutting through
+            // the player's hitbox, don't leave it to detour and come back — engage immediately
             else if (isFollowingDetourPlatform &&
                      EnemyFlankCoordinator.Instance != null &&
-                     !EnemyFlankCoordinator.Instance.IsPlayerOnLongPlatform(out PlatformEntries shortPlayerPlat, out _) &&
-                     landedPlatform != null && landedPlatform == shortPlayerPlat)
+                     landedPlatform != null &&
+                     landedPlatform == EnemyFlankCoordinator.Instance.PlayerCurrentPlatformEntries &&
+                     !EnemyFlankCoordinator.Instance.WouldHorizontalWalkCrossPlayerHitbox(transform.position, AssignedPlayerTargetPosition))
             {
                 ClearDetourPlatform();
                 completedPlatformEntries.Clear();
@@ -743,6 +686,7 @@ public class EnemyAI : MonoBehaviour
                     if (reached)
                     {
                         activeEntryStepIndex++;
+                        activeStepWaypointIndex = 0;
                         if (activeEntryStepIndex >= assignedEntryPath.Count)
                         {
                             if (isFollowingDetourPlatform)
@@ -789,11 +733,7 @@ public class EnemyAI : MonoBehaviour
             }
         }
 
-        if (destSetter == null) destSetter = GetComponent<AIDestinationSetter>();
-        if (currentQueuedTarget != null && destSetter != null && destSetter.target != currentQueuedTarget)
-        {
-            destSetter.target = currentQueuedTarget;
-        }
+        ConfigurePassiveAstarReceiver();
     }
 
     /// <summary>
@@ -809,32 +749,6 @@ public class EnemyAI : MonoBehaviour
 
     void Update()
     {
-        if (pendingSamePathDetour)
-        {
-            pendingSamePathDetour = false;
-            var coordinator = EnemyFlankCoordinator.Instance;
-            bool assignedDetour = coordinator != null && coordinator.TryAssignSamePathDetour(this);
-            if (!assignedDetour && overlappingNodesBuffer.Count > 0 && currentRerouteRetries < maxAlternatePathRetries)
-            {
-                currentRerouteRetries++;
-                traversalPenaltyProvider.AddPenalties(overlappingNodesBuffer, sharedPathNodePenalty * (uint)currentRerouteRetries);
-                pendingDuplicatePathReroute = true;
-            }
-        }
-
-        if (pendingDuplicatePathReroute)
-        {
-            pendingDuplicatePathReroute = false;
-            if (astarAI == null) astarAI = GetComponent<IAstarAI>();
-            if (astarAI != null && currentQueuedTarget != null && !astarAI.pathPending)
-            {
-                isReroutingDuplicatePath = true;
-                astarAI.destination = currentQueuedTarget.position;
-                astarAI.SearchPath();
-                isReroutingDuplicatePath = false;
-            }
-        }
-
         if (dashCooldownTimer > 0f) dashCooldownTimer -= Time.deltaTime;
         if (attack1CooldownTimer > 0f) attack1CooldownTimer -= Time.deltaTime;
         if (attack2CooldownTimer > 0f) attack2CooldownTimer -= Time.deltaTime;
@@ -976,12 +890,13 @@ public class EnemyAI : MonoBehaviour
         }
 
         // If the priority queue head is currently a PlatformEntries target (e.g. enemy is on a different platform),
-        // navigate directly toward that platform entry first!
+        // follow the reversed A* waypoints toward that platform entry landmark!
         if (targetingPlatformEntryFirst)
         {
             EnemyFlankCoordinator coord = EnemyFlankCoordinator.Instance;
             float sepEntry = coord != null ? coord.ComputeHorizontalSeparation(this, separationRadius, separationWeight) : 0f;
 
+            // Jump/drop trajectory checks always evaluate against the destination platform entry landmark
             if (dyToQueued > minJumpElevation && dyToQueued <= maxJumpElevation && dashCooldownTimer <= 0f && absDxToQueued <= flankJumpRange + 5f)
             {
                 JumpToPlatform(activeTargetPos.x, dyToQueued);
@@ -999,9 +914,16 @@ public class EnemyAI : MonoBehaviour
                 JumpToPlatform(activeTargetPos.x, Mathf.Max(0f, dyToQueued));
                 return;
             }
-            else if (!onlyJumpBetweenPlatforms && absDxToQueued > farRange && dashCooldownTimer <= 0f && Mathf.Abs(dyToQueued) <= 2.5f)
+
+            // Ground steering follows the reversed A* vectorPath segment leading to the active entry landmark
+            Vector3 steerPoint = GetActiveReversedAstarSteerPoint(activeTargetPos);
+            float dxSteer = steerPoint.x - transform.position.x;
+            float absDxSteer = Mathf.Abs(dxSteer);
+            int dirSteer = dxSteer >= 0f ? 1 : -1;
+
+            if (!onlyJumpBetweenPlatforms && absDxToQueued > farRange && dashCooldownTimer <= 0f && Mathf.Abs(dyToQueued) <= 2.5f)
             {
-                StartJumpDash(dirToQueued);
+                StartJumpDash(dirSteer);
                 return;
             }
 
@@ -1011,7 +933,7 @@ public class EnemyAI : MonoBehaviour
             }
             else
             {
-                float desiredDir = absDxToQueued > 0.35f ? dirToQueued : 0f;
+                float desiredDir = absDxSteer > 0.25f ? dirSteer : (absDxToQueued > 0.35f ? dirToQueued : 0f);
                 float desiredVx = Mathf.Clamp(desiredDir * walkSpeed + sepEntry, -walkSpeed, walkSpeed);
                 MoveHorizontalToward(desiredVx);
             }
@@ -1080,6 +1002,14 @@ public class EnemyAI : MonoBehaviour
 
         if (currentSide != assignedSide)
         {
+            // Never walk through the player's hitbox to reach the opposite side:
+            // prioritize routing via another platform entry first.
+            if (coordinator != null && !isFollowingDetourPlatform &&
+                coordinator.TryAssignOtherPlatformRouteDetour(this, true))
+            {
+                return;
+            }
+
             bool canVault = !onlyJumpBetweenPlatforms &&
                             absDxToPlayer <= flankJumpRange &&
                             dashCooldownTimer <= 0f &&
@@ -1090,22 +1020,31 @@ public class EnemyAI : MonoBehaviour
             {
                 StartJumpDash(assignedSide);
             }
-            else if (!onlyJumpBetweenPlatforms && absDxToPlayer > farRange && dashCooldownTimer <= 0f)
-            {
-                StartJumpDash(dirToPlayer);
-            }
             else if (absDxToPlayer <= meleeRange && Mathf.Abs(dyToQueued) <= 3.0f)
             {
-                BrakeHorizontal();
+                if (absDxToPlayer < minPersonalSpace)
+                {
+                    MoveHorizontalToward(-dirToPlayer * walkSpeed * 0.75f);
+                }
+                else
+                {
+                    BrakeHorizontal();
+                }
+
                 if (!playerExecutingTeleport && attack1CooldownTimer <= 0f)
                 {
                     attack1CooldownTimer = attack1Cooldown;
                     enemy.Attack(0);
                 }
             }
+            else if (absDxToPlayer > meleeHoldDist)
+            {
+                // Approach up to melee hold distance without crossing through the player's hitbox
+                MoveHorizontalToward(dirToPlayer * walkSpeed);
+            }
             else
             {
-                MoveHorizontalToward(dirToPlayer * walkSpeed);
+                BrakeHorizontal();
             }
             return;
         }
@@ -1153,6 +1092,42 @@ public class EnemyAI : MonoBehaviour
             float desiredVx = Mathf.Clamp(desiredDir * walkSpeed + sep, -walkSpeed, walkSpeed);
             MoveHorizontalToward(desiredVx);
         }
+    }
+
+    Vector3 GetActiveReversedAstarSteerPoint(Vector3 fallbackLandmarkPos)
+    {
+        if (activeEntryStepIndex < 0 || activeEntryStepIndex >= stepAstarWaypoints.Count)
+            return fallbackLandmarkPos;
+
+        List<Vector3> waypoints = stepAstarWaypoints[activeEntryStepIndex];
+        if (waypoints == null || waypoints.Count == 0)
+            return fallbackLandmarkPos;
+
+        if (activeStepWaypointIndex < 0)
+            activeStepWaypointIndex = 0;
+
+        float reachDist = Mathf.Max(0.25f, astarWaypointReachDistance);
+        Vector3 myPos = transform.position;
+        float distToLandmark = Vector2.Distance(myPos, fallbackLandmarkPos);
+
+        while (activeStepWaypointIndex < waypoints.Count - 1)
+        {
+            Vector3 wp = waypoints[activeStepWaypointIndex];
+            float distToWp = Vector2.Distance(myPos, wp);
+            float wpToLandmark = Vector2.Distance(wp, fallbackLandmarkPos);
+
+            // Advance when within reach threshold OR if the enemy has already progressed closer to the landmark than this waypoint
+            if (distToWp <= reachDist || wpToLandmark > distToLandmark + 0.35f)
+            {
+                activeStepWaypointIndex++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return activeStepWaypointIndex < waypoints.Count ? waypoints[activeStepWaypointIndex] : fallbackLandmarkPos;
     }
 
     bool NeedsHorizontalPlatformGapJump(float targetPosX, float dyToTarget, int moveDir)

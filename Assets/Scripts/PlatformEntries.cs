@@ -569,6 +569,262 @@ public class PlatformEntries : MonoBehaviour
     }
 
     /// <summary>
+    /// Selects up to <paramref name="maxMainEntries"/> main entry indices on this platform for the player at
+    /// <paramref name="playerPos"/>. When <paramref name="maxMainEntries"/> &gt;= 2 and entries exist on both sides
+    /// of <paramref name="playerPos"/>.x, picks the nearest entry on the left (&lt;= x) and nearest on the right (&gt; x)
+    /// so outward paths naturally flank without crossing the player's hitbox; otherwise falls back to the closest
+    /// valid entries overall.
+    /// </summary>
+    public void SelectNearestMainEntriesForPlayer(Vector3 playerPos, int maxMainEntries, List<int> outEntryIndices)
+    {
+        if (outEntryIndices == null) return;
+        outEntryIndices.Clear();
+        if (entries == null || entries.Count == 0 || maxMainEntries <= 0) return;
+
+        var positions = new List<(int index, Vector3 pos)>(entries.Count);
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] != null)
+            {
+                positions.Add((i, entries[i].position));
+            }
+        }
+
+        SelectNearestMainEntriesFromPositions(positions, playerPos, maxMainEntries, outEntryIndices);
+    }
+
+    /// <summary>
+    /// Pure helper used by <see cref="SelectNearestMainEntriesForPlayer"/> (and unit tests) to pick up to
+    /// <paramref name="maxMainEntries"/> flanking/closest entry indices around <paramref name="playerPos"/>.
+    /// </summary>
+    public static void SelectNearestMainEntriesFromPositions(
+        IReadOnlyList<(int index, Vector3 pos)> validEntries,
+        Vector3 playerPos,
+        int maxMainEntries,
+        List<int> outEntryIndices)
+    {
+        if (outEntryIndices == null) return;
+        outEntryIndices.Clear();
+        if (validEntries == null || validEntries.Count == 0 || maxMainEntries <= 0) return;
+
+        var scored = new List<(int index, Vector3 pos, float dist)>(validEntries.Count);
+        for (int i = 0; i < validEntries.Count; i++)
+        {
+            var item = validEntries[i];
+            scored.Add((item.index, item.pos, Vector2.Distance(playerPos, item.pos)));
+        }
+
+        scored.Sort((a, b) =>
+        {
+            int cmp = a.dist.CompareTo(b.dist);
+            return cmp != 0 ? cmp : a.index.CompareTo(b.index);
+        });
+
+        if (scored.Count <= maxMainEntries || maxMainEntries == 1)
+        {
+            int count = Mathf.Min(maxMainEntries, scored.Count);
+            for (int i = 0; i < count; i++)
+            {
+                outEntryIndices.Add(scored[i].index);
+            }
+            return;
+        }
+
+        int bestLeftSlot = -1;
+        int bestRightSlot = -1;
+        for (int i = 0; i < scored.Count; i++)
+        {
+            if (scored[i].pos.x <= playerPos.x)
+            {
+                if (bestLeftSlot < 0) bestLeftSlot = i;
+            }
+            else
+            {
+                if (bestRightSlot < 0) bestRightSlot = i;
+            }
+
+            if (bestLeftSlot >= 0 && bestRightSlot >= 0)
+                break;
+        }
+
+        if (bestLeftSlot >= 0 && bestRightSlot >= 0)
+        {
+            if (bestLeftSlot <= bestRightSlot)
+            {
+                outEntryIndices.Add(scored[bestLeftSlot].index);
+                outEntryIndices.Add(scored[bestRightSlot].index);
+            }
+            else
+            {
+                outEntryIndices.Add(scored[bestRightSlot].index);
+                outEntryIndices.Add(scored[bestLeftSlot].index);
+            }
+
+            for (int i = 0; i < scored.Count && outEntryIndices.Count < maxMainEntries; i++)
+            {
+                if (i == bestLeftSlot || i == bestRightSlot) continue;
+                outEntryIndices.Add(scored[i].index);
+            }
+            return;
+        }
+
+        int fallbackCount = Mathf.Min(maxMainEntries, scored.Count);
+        for (int i = 0; i < fallbackCount; i++)
+        {
+            outEntryIndices.Add(scored[i].index);
+        }
+    }
+
+    /// <summary>
+    /// Collects all unique 1-hop approach waypoints/entries reachable outward from <c>(this, mainEntryIndex)</c>
+    /// such that an enemy can validly traverse <c>Candidate -&gt; entries[mainEntryIndex]</c>.
+    /// Used by player-originated pathfinding to cap paths at a maximum of 2 platform entries total
+    /// (<c>MainEntry</c> on the player's platform + at most 1 <c>Candidate</c> entry/sub-entry).
+    /// </summary>
+    public void CollectOneHopApproachCandidates(int mainEntryIndex, List<EntryWaypointStep> outCandidates)
+    {
+        if (outCandidates == null) return;
+        outCandidates.Clear();
+
+        if (entries == null || mainEntryIndex < 0 || mainEntryIndex >= entries.Count || entries[mainEntryIndex] == null)
+            return;
+
+        EnsureRegistryPopulated(false);
+        Vector3 mainPos = entries[mainEntryIndex].position;
+
+        // Exclude all main entries on this platform so a path never hops from one main entry of the player's platform to another
+        var seenTransforms = new HashSet<Transform>();
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i] != null)
+                seenTransforms.Add(entries[i]);
+        }
+
+        var sharedBidirectionalWaypoints = new HashSet<Transform>();
+
+        // 1. Direct SubEntryLinks configured on (this, mainEntryIndex) — enemy approach is SubEntry -> MainEntry
+        if (entryConfigs != null && mainEntryIndex < entryConfigs.Count)
+        {
+            var subEntries = entryConfigs[mainEntryIndex]?.subEntries;
+            if (subEntries != null)
+            {
+                for (int i = 0; i < subEntries.Count; i++)
+                {
+                    SubEntryLink link = subEntries[i];
+                    if (link == null) continue;
+
+                    if (!link.oneDirectional && link.waypoint != null)
+                    {
+                        sharedBidirectionalWaypoints.Add(link.waypoint);
+                    }
+
+                    if (TryResolveLinkedPlatformEntry(link, mainPos, out PlatformEntries linkedPe, out int linkedIdx))
+                    {
+                        if (linkedPe != null && linkedPe != this &&
+                            linkedPe.entries != null && linkedIdx >= 0 && linkedIdx < linkedPe.entries.Count)
+                        {
+                            Transform linkedTf = linkedPe.entries[linkedIdx];
+                            if (linkedTf != null && seenTransforms.Add(linkedTf))
+                            {
+                                outCandidates.Add(new EntryWaypointStep
+                                {
+                                    target = linkedTf,
+                                    ownerPlatform = linkedPe,
+                                    isPlatformMainEntry = true
+                                });
+                            }
+                        }
+                    }
+                    else if (link.waypoint != null)
+                    {
+                        PlatformEntries waypointOwner = link.waypoint.GetComponentInParent<PlatformEntries>();
+                        if (waypointOwner == null) waypointOwner = this;
+
+                        if (seenTransforms.Add(link.waypoint))
+                        {
+                            outCandidates.Add(new EntryWaypointStep
+                            {
+                                target = link.waypoint,
+                                ownerPlatform = waypointOwner,
+                                isPlatformMainEntry = false
+                            });
+                        }
+
+                        // If this bidirectional waypoint is a child SubEntry under another platform's Entry_j,
+                        // also expose that parent Entry_j so enemies standing on that platform route via Entry_j directly.
+                        if (!link.oneDirectional &&
+                            waypointOwner != this &&
+                            link.waypoint.parent != null &&
+                            waypointOwner.TryGetEntryIndex(link.waypoint.parent, out int parentEntryIdx) &&
+                            waypointOwner.entries != null &&
+                            parentEntryIdx >= 0 &&
+                            parentEntryIdx < waypointOwner.entries.Count)
+                        {
+                            Transform parentEntryTf = waypointOwner.entries[parentEntryIdx];
+                            if (parentEntryTf != null && seenTransforms.Add(parentEntryTf))
+                            {
+                                outCandidates.Add(new EntryWaypointStep
+                                {
+                                    target = parentEntryTf,
+                                    ownerPlatform = waypointOwner,
+                                    isPlatformMainEntry = true
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Bidirectional SubEntryLinks on other active platforms that point into (this, mainEntryIndex)
+        //    or share a bidirectional SubEntry waypoint with (this, mainEntryIndex)
+        for (int p = 0; p < ActivePlatformEntries.Count; p++)
+        {
+            PlatformEntries other = ActivePlatformEntries[p];
+            if (other == null || other == this || other.entries == null || other.entryConfigs == null)
+                continue;
+
+            int cfgCount = Mathf.Min(other.entries.Count, other.entryConfigs.Count);
+            for (int j = 0; j < cfgCount; j++)
+            {
+                Transform otherEntry = other.entries[j];
+                if (otherEntry == null) continue;
+
+                var otherSubs = other.entryConfigs[j]?.subEntries;
+                if (otherSubs == null || otherSubs.Count == 0) continue;
+
+                Vector3 otherPos = otherEntry.position;
+                for (int s = 0; s < otherSubs.Count; s++)
+                {
+                    SubEntryLink link = otherSubs[s];
+                    if (link == null || link.oneDirectional) continue;
+
+                    bool linksToMain =
+                        other.TryResolveLinkedPlatformEntry(link, otherPos, out PlatformEntries resolvedPe, out int resolvedIdx) &&
+                        resolvedPe == this &&
+                        resolvedIdx == mainEntryIndex;
+
+                    bool sharesSubWaypoint =
+                        !linksToMain &&
+                        link.waypoint != null &&
+                        sharedBidirectionalWaypoints.Contains(link.waypoint);
+
+                    if ((linksToMain || sharesSubWaypoint) && seenTransforms.Add(otherEntry))
+                    {
+                        outCandidates.Add(new EntryWaypointStep
+                        {
+                            target = otherEntry,
+                            ownerPlatform = other,
+                            isPlatformMainEntry = true
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Determines whether <paramref name="link"/> points to another platform's entry
     /// (either via <see cref="SubEntryLink.linkedPlatform"/> or by dragging another platform's Entry_i into <see cref="SubEntryLink.waypoint"/>).
     /// </summary>
