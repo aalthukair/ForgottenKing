@@ -89,8 +89,16 @@ public class EnemyFlankCoordinator : MonoBehaviour
     readonly Dictionary<EnemyAI, PlatformEntries> assignedEnemyPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
     readonly Dictionary<EnemyAI, int> assignedPlatformEntryIndices = new Dictionary<EnemyAI, int>();
     readonly Dictionary<EnemyAI, Transform> assignedPlatformEntries = new Dictionary<EnemyAI, Transform>();
+    struct ForbiddenReentry
+    {
+        public PlatformEntries platform;
+        public int entryIndex;
+    }
+
     readonly Dictionary<EnemyAI, PlatformEntries> assignedDetourPlatforms = new Dictionary<EnemyAI, PlatformEntries>();
     readonly Dictionary<EnemyAI, HashSet<PlatformEntries>> visitedDetourPlatforms = new Dictionary<EnemyAI, HashSet<PlatformEntries>>();
+    readonly Dictionary<EnemyAI, ForbiddenReentry> forbiddenReentryEntries = new Dictionary<EnemyAI, ForbiddenReentry>();
+    readonly List<PlatformEntries.EntryWaypointStep> tempExitPathSteps = new List<PlatformEntries.EntryWaypointStep>();
     readonly Dictionary<EnemyAI, List<PlatformEntries.EntryWaypointStep>> claimedPlatformPaths = new Dictionary<EnemyAI, List<PlatformEntries.EntryWaypointStep>>();
     readonly Dictionary<EnemyAI, List<GraphNode>> activeEnemyPaths = new Dictionary<EnemyAI, List<GraphNode>>();
 
@@ -171,6 +179,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
         assignedPlatformEntries.Remove(ai);
         assignedDetourPlatforms.Remove(ai);
         visitedDetourPlatforms.Remove(ai);
+        forbiddenReentryEntries.Remove(ai);
         if (registered.Remove(ai))
         {
             assignments.Remove(ai);
@@ -198,6 +207,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 assignedPlatformEntries.Remove(ai);
                 assignedDetourPlatforms.Remove(ai);
                 visitedDetourPlatforms.Remove(ai);
+                forbiddenReentryEntries.Remove(ai);
                 assignments.Remove(ai);
             }
         }
@@ -324,6 +334,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
     {
         assignedDetourPlatforms.Clear();
         visitedDetourPlatforms.Clear();
+        forbiddenReentryEntries.Clear();
         for (int i = 0; i < registered.Count; i++)
         {
             EnemyAI ai = registered[i];
@@ -460,6 +471,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 assignedPlatformEntries.Remove(ai);
                 assignedDetourPlatforms.Remove(ai);
                 visitedDetourPlatforms.Remove(ai);
+                forbiddenReentryEntries.Remove(ai);
                 continue;
             }
 
@@ -641,6 +653,7 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     assignedPlatformEntryIndices.Remove(ai);
                     assignedPlatformEntries.Remove(ai);
                     claimedPlatformPaths.Remove(ai);
+                    forbiddenReentryEntries.Remove(ai);
                     ai.SetAssignedPlatformEntry(null, -1);
                 }
                 else
@@ -716,10 +729,18 @@ public class EnemyFlankCoordinator : MonoBehaviour
 
                 Collider enemyCol = ai.CurrentGroundCollider != null ? ai.CurrentGroundCollider : ai.LastGroundCollider;
                 PlatformEntries enemyCurrentPlatform = PlatformEntries.FromCollider(enemyCol);
+                int forbiddenEntry = GetForbiddenEntryIndex(ai, platform, validEntryCount);
 
                 for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
                 {
                     int entryIndex = validEntries[eIdx];
+                    if (entryIndex == forbiddenEntry)
+                    {
+                        perEntryCandidates[i, eIdx] = null;
+                        bestEntryCost[i, eIdx] = float.MaxValue;
+                        continue;
+                    }
+
                     var candidates = new List<PlatformEntries.CandidatePlatformPath>(maxCandidates);
                     platform.FindKShortestPathsToPlatform(
                         ai.transform.position,
@@ -749,10 +770,12 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 for (int i = 0; i < enemyCount; i++)
                 {
                     EnemyAI ai = enemiesForPlatform[i];
+                    int forbiddenEntry = GetForbiddenEntryIndex(ai, platform, validEntryCount);
                     if (ai.CurrentAssignedPlatform == platform &&
                         ai.ActiveEntryPath != null &&
                         ai.ActiveEntryStepIndex < ai.ActiveEntryPath.Count &&
-                        ai.CurrentAssignedEntryIndex >= 0)
+                        ai.CurrentAssignedEntryIndex >= 0 &&
+                        ai.CurrentAssignedEntryIndex != forbiddenEntry)
                     {
                         int existingValidIdx = validEntries.IndexOf(ai.CurrentAssignedEntryIndex);
                         if (existingValidIdx >= 0)
@@ -792,7 +815,18 @@ public class EnemyFlankCoordinator : MonoBehaviour
                     targetCount = int.MaxValue;
                     for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
                     {
-                        if (entryAssignedCounts[eIdx] < targetCount)
+                        bool hasAllowedEnemy = false;
+                        for (int i = 0; i < enemyCount; i++)
+                        {
+                            if (enemyAssignedValidIdx[i] >= 0) continue;
+                            int forbidden = GetForbiddenEntryIndex(enemiesForPlatform[i], platform, validEntryCount);
+                            if (validEntries[eIdx] != forbidden)
+                            {
+                                hasAllowedEnemy = true;
+                                break;
+                            }
+                        }
+                        if (hasAllowedEnemy && entryAssignedCounts[eIdx] < targetCount)
                             targetCount = entryAssignedCounts[eIdx];
                     }
                 }
@@ -805,10 +839,12 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 {
                     if (enemyAssignedValidIdx[i] >= 0) continue;
                     EnemyAI ai = enemiesForPlatform[i];
+                    int forbidden = GetForbiddenEntryIndex(ai, platform, validEntryCount);
 
                     for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
                     {
                         if (entryAssignedCounts[eIdx] != targetCount) continue;
+                        if (validEntries[eIdx] == forbidden) continue;
 
                         float pairCost = useDirectFallback
                             ? Vector2.Distance(ai.transform.position, platform.entries[validEntries[eIdx]].position)
@@ -841,7 +877,20 @@ public class EnemyFlankCoordinator : MonoBehaviour
             var enemyItems = new List<EnemyCandidateGroupItem>(enemyCount);
             for (int i = 0; i < enemyCount; i++)
             {
-                int assignedValid = enemyAssignedValidIdx[i] >= 0 ? enemyAssignedValidIdx[i] : 0;
+                int assignedValid = enemyAssignedValidIdx[i];
+                if (assignedValid < 0)
+                {
+                    int forbidden = GetForbiddenEntryIndex(enemiesForPlatform[i], platform, validEntryCount);
+                    assignedValid = 0;
+                    for (int eIdx = 0; eIdx < validEntryCount; eIdx++)
+                    {
+                        if (validEntries[eIdx] != forbidden)
+                        {
+                            assignedValid = eIdx;
+                            break;
+                        }
+                    }
+                }
                 enemyItems.Add(new EnemyCandidateGroupItem
                 {
                     enemyIdx = i,
@@ -1159,11 +1208,22 @@ public class EnemyFlankCoordinator : MonoBehaviour
         return foundSamePath;
     }
 
+    int GetForbiddenEntryIndex(EnemyAI ai, PlatformEntries platform, int validEntryCount)
+    {
+        if (validEntryCount <= 1 || ai == null || platform == null)
+            return -1;
+        if (forbiddenReentryEntries.TryGetValue(ai, out ForbiddenReentry rec) && rec.platform == platform)
+            return rec.entryIndex;
+        return -1;
+    }
+
     /// <summary>
     /// Assigns a flanking detour platform to <paramref name="requester"/> when it is following the same path as another enemy:
     /// - Small player platform (width &lt; <see cref="longPlatformSizeThreshold"/>): picks the nearest other unvisited platform.
     /// - Long player platform (width &gt;= <see cref="longPlatformSizeThreshold"/>): picks the nearest other unvisited platform
     ///   that has a valid path leading to the player's long platform in the bidirectional platform graph.
+    /// - If the enemy is currently on the player's platform, only picks a detour platform that can return to the player's
+    ///   platform through a different entry than the exit entry, and records that exit entry as forbidden for re-entry.
     /// </summary>
     public bool TryAssignSamePathDetour(EnemyAI requester)
     {
@@ -1183,10 +1243,21 @@ public class EnemyFlankCoordinator : MonoBehaviour
         if (!isLongPlatform && !IsEnemyOnDifferentPlatform(requester))
             return false;
 
+        bool leavingPlayerPlatform = playerPlatform != null && enemyCurrentPlatform == playerPlatform;
+        int playerPlatformEntryCount = playerPlatform != null && playerPlatform.entries != null
+            ? playerPlatform.entries.Count
+            : 0;
+
+        // If leaving the player's platform, there must be at least 2 entries so the enemy can re-enter from a different entry
+        if (leavingPlayerPlatform && playerPlatformEntryCount <= 1)
+            return false;
+
+        int existingForbiddenEntry = GetForbiddenEntryIndex(requester, playerPlatform, playerPlatformEntryCount);
         visitedDetourPlatforms.TryGetValue(requester, out HashSet<PlatformEntries> visited);
 
         PlatformEntries bestPlatform = null;
         int bestEntryIdx = -1;
+        int bestExitEntryIdx = -1;
         float bestScore = float.MaxValue;
 
         for (int i = 0; i < PlatformEntries.ActivePlatformEntries.Count; i++)
@@ -1198,13 +1269,6 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 continue;
             if (visited != null && visited.Contains(candidate))
                 continue;
-
-            // Long platform condition: detour platform must have a path to the player's long platform
-            if (isLongPlatform)
-            {
-                if (playerPlatform == null || !candidate.HasPathTo(playerPlatform))
-                    continue;
-            }
 
             // Never pick a detour platform whose only path from the enemy's current platform passes through playerPlatform as an intermediate stop
             if (enemyCurrentPlatform != null &&
@@ -1219,6 +1283,29 @@ public class EnemyFlankCoordinator : MonoBehaviour
             int entryIdx = candidate.GetClosestEntryIndex(requester.transform.position, out float dist);
             if (entryIdx < 0) continue;
 
+            int candidateExitEntryIdx = -1;
+            if (leavingPlayerPlatform)
+            {
+                candidate.ResolveEntryPath(entryIdx, requester.transform.position, playerPlatform, tempExitPathSteps, playerPlatform);
+                if (!PlatformEntries.TryGetLastMainEntryIndex(playerPlatform, tempExitPathSteps, out candidateExitEntryIdx))
+                {
+                    Vector3 exitRefPos = tempExitPathSteps.Count > 0 && tempExitPathSteps[0].target != null
+                        ? tempExitPathSteps[0].target.position
+                        : requester.transform.position;
+                    candidateExitEntryIdx = playerPlatform.GetClosestEntryIndex(exitRefPos, out _);
+                }
+            }
+
+            int effectiveForbiddenEntry = leavingPlayerPlatform ? candidateExitEntryIdx : existingForbiddenEntry;
+
+            // Long platform or active re-entry restriction: detour platform must have a path back to playerPlatform
+            // via an entry other than effectiveForbiddenEntry
+            if (isLongPlatform || effectiveForbiddenEntry >= 0)
+            {
+                if (playerPlatform == null || !candidate.HasPathTo(playerPlatform, null, effectiveForbiddenEntry))
+                    continue;
+            }
+
             int othersDetouringHere = CountEnemiesDetouringTo(candidate, requester);
             float score = dist + othersDetouringHere * 12f;
 
@@ -1227,11 +1314,21 @@ public class EnemyFlankCoordinator : MonoBehaviour
                 bestScore = score;
                 bestPlatform = candidate;
                 bestEntryIdx = entryIdx;
+                bestExitEntryIdx = candidateExitEntryIdx;
             }
         }
 
         if (bestPlatform == null || bestEntryIdx < 0)
             return false;
+
+        if (leavingPlayerPlatform && bestExitEntryIdx >= 0)
+        {
+            forbiddenReentryEntries[requester] = new ForbiddenReentry
+            {
+                platform = playerPlatform,
+                entryIndex = bestExitEntryIdx
+            };
+        }
 
         assignedDetourPlatforms[requester] = bestPlatform;
         assignedEnemyPlatforms[requester] = bestPlatform;

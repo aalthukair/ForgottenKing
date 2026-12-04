@@ -749,6 +749,7 @@ public class EnemyAI : MonoBehaviour
                             {
                                 PlatformEntries completedDetour = currentAssignedPlatform;
                                 ClearAssignedEntryPath();
+                                completedPlatformEntries.Clear();
                                 EnemyFlankCoordinator.Instance?.OnEnemyCompletedDetourPlatform(this, completedDetour);
                             }
                             else

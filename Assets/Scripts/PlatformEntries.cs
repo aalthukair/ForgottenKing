@@ -800,9 +800,13 @@ public class PlatformEntries : MonoBehaviour
 
     /// <summary>
     /// Returns true if there is a valid path (following forward links and bidirectional reverse links)
-    /// from this platform to <paramref name="targetPlatform"/>, optionally avoiding <paramref name="avoidIntermediatePlatform"/>.
+    /// from this platform to <paramref name="targetPlatform"/>, optionally avoiding <paramref name="avoidIntermediatePlatform"/>
+    /// and excluding <paramref name="forbiddenTargetEntryIndex"/> as a valid entry on <paramref name="targetPlatform"/>.
     /// </summary>
-    public bool HasPathTo(PlatformEntries targetPlatform, PlatformEntries avoidIntermediatePlatform = null)
+    public bool HasPathTo(
+        PlatformEntries targetPlatform,
+        PlatformEntries avoidIntermediatePlatform = null,
+        int forbiddenTargetEntryIndex = -1)
     {
         if (targetPlatform == null) return false;
         if (targetPlatform == this) return true;
@@ -843,13 +847,46 @@ public class PlatformEntries : MonoBehaviour
             {
                 PlatformGraphEdge edge = edgeBuffer[e];
                 if (edge.targetPlatform == null) continue;
-                if (edge.targetPlatform == targetPlatform) return true;
+                if (edge.targetPlatform == targetPlatform)
+                {
+                    if (forbiddenTargetEntryIndex < 0 || edge.targetEntryIndex != forbiddenTargetEntryIndex)
+                        return true;
+                    // Never enter or traverse through targetPlatform via the forbidden entry
+                    continue;
+                }
                 if (avoidIntermediatePlatform != null && edge.targetPlatform == avoidIntermediatePlatform)
                     continue;
 
                 var nextNode = (edge.targetPlatform, edge.targetEntryIndex);
                 if (visited.Add(nextNode))
                     queue.Enqueue(nextNode);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Extracts the entry index of the last main entry belonging to <paramref name="platform"/>
+    /// in <paramref name="steps"/> (used to identify which entry an enemy uses to exit a platform).
+    /// </summary>
+    public static bool TryGetLastMainEntryIndex(
+        PlatformEntries platform,
+        IReadOnlyList<EntryWaypointStep> steps,
+        out int entryIndex)
+    {
+        entryIndex = -1;
+        if (platform == null || steps == null || steps.Count == 0)
+            return false;
+
+        for (int i = steps.Count - 1; i >= 0; i--)
+        {
+            EntryWaypointStep step = steps[i];
+            if (step.target == null) continue;
+            if (step.ownerPlatform == platform && step.isPlatformMainEntry &&
+                platform.TryGetEntryIndex(step.target, out entryIndex))
+            {
+                return true;
             }
         }
 

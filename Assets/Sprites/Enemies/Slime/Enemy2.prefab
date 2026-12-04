@@ -436,7 +436,7 @@ MonoBehaviour:
   samePathThresholdPercent: 90
   sharedPathNodePenalty: 15000
   maxAlternatePathRetries: 2
-  entryReachDistance: 1.25
+  entryReachDistance: 2
   currentQueuedTarget: {fileID: 0}
   assignedPlatformEntryTarget: {fileID: 0}
   activeEntryWaypoints: []
