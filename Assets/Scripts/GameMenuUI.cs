@@ -144,12 +144,15 @@ public class GameMenuUI : MonoBehaviour
             return;
         }
 
-        // Attach automatically in the Arena, Cave Hub, Dead Forest, or any scene with a Player/SpawnController.
+        // Attach automatically in story scenes, Arenas, or any scene with a Player/SpawnController.
         var activeScene = SceneManager.GetActiveScene();
         bool isArena = activeScene.IsValid() &&
                        (string.Equals(activeScene.name, "Arena", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeScene.name, "KingdomTown", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeScene.name, "ForbiddenLibrary", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(activeScene.name, "CaveHub", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(activeScene.name, "DeadForest", StringComparison.OrdinalIgnoreCase));
+                        string.Equals(activeScene.name, "DeadForest", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeScene.name, "SunkenCrypt", StringComparison.OrdinalIgnoreCase));
         bool hasSpawner = UnityEngine.Object.FindAnyObjectByType<SpawnController>() != null;
         bool hasPlayer = UnityEngine.Object.FindAnyObjectByType<PlayerController>() != null;
         if (!isArena && !hasSpawner && !hasPlayer) return;
@@ -303,6 +306,8 @@ public class GameMenuUI : MonoBehaviour
     Text sfxPercentText;
     Slider uiSlider;
     Text uiPercentText;
+    Slider difficultySlider;
+    Text difficultyLabelText;
 
     Button tabKeyboardBtn;
     Image tabKeyboardUnderline;
@@ -494,8 +499,11 @@ public class GameMenuUI : MonoBehaviour
     {
         CacheSceneReferences();
         string curScene = SceneManager.GetActiveScene().name;
-        bool isStoryScene = string.Equals(curScene, "CaveHub", StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase);
+        bool isStoryScene = string.Equals(curScene, "KingdomTown", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "ForbiddenLibrary", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "CaveHub", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "SunkenCrypt", StringComparison.OrdinalIgnoreCase);
 
         if (continueSaved && GameSaveData.HasSave)
         {
@@ -892,8 +900,11 @@ public class GameMenuUI : MonoBehaviour
     {
         PlayClickSound();
         string curScene = SceneManager.GetActiveScene().name;
-        bool isDeadForest = string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase);
-        if (!isDeadForest)
+        bool isStoryArena = string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "SunkenCrypt", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "KingdomTown", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "ForbiddenLibrary", StringComparison.OrdinalIgnoreCase);
+        if (!isStoryArena)
         {
             float fullHp = playerCombat != null ? playerCombat.maxHealth : 100f;
             GameSaveData.MarkStartedNewRun(fullHp);
@@ -1088,11 +1099,13 @@ public class GameMenuUI : MonoBehaviour
         if (masterSlider != null) masterSlider.value = GameSettings.MasterVolume;
         if (sfxSlider != null) sfxSlider.value = GameSettings.SfxVolume;
         if (uiSlider != null) uiSlider.value = GameSettings.UiVolume;
+        if (difficultySlider != null) difficultySlider.value = Mathf.InverseLerp(0.5f, 3.0f, GameSettings.EnemyDifficulty);
         suppressSliderCallbacks = false;
 
         if (masterPercentText != null) masterPercentText.text = Mathf.RoundToInt(GameSettings.MasterVolume * 100f) + "%";
         if (sfxPercentText != null) sfxPercentText.text = Mathf.RoundToInt(GameSettings.SfxVolume * 100f) + "%";
         if (uiPercentText != null) uiPercentText.text = Mathf.RoundToInt(GameSettings.UiVolume * 100f) + "%";
+        if (difficultyLabelText != null) difficultyLabelText.text = GameSettings.GetDifficultyLabel(GameSettings.EnemyDifficulty);
 
         // Controls tab highlights
         if (tabKeyboardUnderline != null) tabKeyboardUnderline.enabled = !showingControllerTab;
@@ -2397,6 +2410,20 @@ public class GameMenuUI : MonoBehaviour
             if (uiPercentText != null) uiPercentText.text = Mathf.RoundToInt(val * 100f) + "%";
             PlaySliderTick();
         });
+
+        CreateVolumeRow(card, "Enemy Finish Difficulty", out difficultySlider, out difficultyLabelText, val =>
+        {
+            if (suppressSliderCallbacks) return;
+            float snapped = Mathf.Round(Mathf.Lerp(0.5f, 3.0f, val) * 10f) / 10f;
+            GameSettings.EnemyDifficulty = snapped;
+            if (difficultyLabelText != null) difficultyLabelText.text = GameSettings.GetDifficultyLabel(snapped);
+            PlaySliderTick();
+        });
+        if (difficultyLabelText != null)
+        {
+            difficultyLabelText.fontSize = 15;
+            difficultyLabelText.rectTransform.sizeDelta = new Vector2(165f, 38f);
+        }
 
         CreateDivider("MidDivider", card, 960f, 3f, ColBorderMuted);
 

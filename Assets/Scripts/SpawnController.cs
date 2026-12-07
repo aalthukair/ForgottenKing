@@ -62,6 +62,12 @@ public class SpawnController : MonoBehaviour
     [Tooltip("Health restored to the player upon clearing a round (0 = no heal).")]
     [Min(0f)] public float healPlayerBetweenRounds = 15f;
 
+    [Header("Difficulty")]
+    [Tooltip("How difficult enemies are to finish (scales HP, damage, hit-stun resistance, aggression, and defensive push). Multiplies with Settings > Enemy Difficulty.")]
+    [Range(0.25f, 4.0f)] public float enemyFinishDifficulty = 1.0f;
+
+    public float EffectiveEnemyDifficulty => Mathf.Clamp(enemyFinishDifficulty * GameSettings.EnemyDifficulty, 0.25f, 4.0f);
+
     [Header("UI")]
     [Tooltip("Automatically create a runtime RoundUI overlay if none exists in the scene.")]
     public bool showRoundUI = true;
@@ -389,8 +395,13 @@ public class SpawnController : MonoBehaviour
         return enemy;
     }
 
-    /// <summary>Spawns a specific enemy prefab at a raycast-validated arena position with custom scaling.</summary>
-    public Enemy SpawnSpecificEnemy(GameObject prefab, float healthMultiplier = 1f, float damageMultiplier = 1f, Vector3? forcedPosition = null)
+    /// <summary>Spawns a specific enemy prefab at a raycast-validated arena position with custom scaling and difficulty tuning.</summary>
+    public Enemy SpawnSpecificEnemy(
+        GameObject prefab,
+        float healthMultiplier = 1f,
+        float damageMultiplier = 1f,
+        Vector3? forcedPosition = null,
+        float difficultyOverride = -1f)
     {
         if (prefab == null) return null;
         CachePlayer();
@@ -401,6 +412,8 @@ public class SpawnController : MonoBehaviour
         if (enemy != null)
         {
             enemy.ApplyRoundScaling(healthMultiplier, damageMultiplier);
+            float diff = difficultyOverride > 0f ? difficultyOverride : EffectiveEnemyDifficulty;
+            enemy.ApplyDifficultyTuning(diff);
             spawnedEnemies.Add(enemy);
         }
         return enemy;
@@ -428,6 +441,7 @@ public class SpawnController : MonoBehaviour
         float hpMult = 1f + roundsPastFirst * healthScalePerRound;
         float dmgMult = 1f + roundsPastFirst * damageScalePerRound;
         enemy.ApplyRoundScaling(hpMult, dmgMult);
+        enemy.ApplyDifficultyTuning(EffectiveEnemyDifficulty);
         return enemy;
     }
 

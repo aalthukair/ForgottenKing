@@ -91,9 +91,13 @@ public class ArenaPlatformTilemap : MonoBehaviour
             return;
         }
 
-        // Never auto-paint forest Woods grass inside the dark Cave Hub scene.
+        // Never auto-paint forest Woods grass inside non-forest story scenes (Cave Hub, Sunken Crypt, Kingdom Town, Forbidden Library).
         var activeScene = SceneManager.GetActiveScene();
-        if (activeScene.IsValid() && activeScene.name.IndexOf("Cave", System.StringComparison.OrdinalIgnoreCase) >= 0)
+        if (activeScene.IsValid() &&
+            (activeScene.name.IndexOf("Cave", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+             activeScene.name.IndexOf("Crypt", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+             activeScene.name.IndexOf("Kingdom", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+             activeScene.name.IndexOf("Library", System.StringComparison.OrdinalIgnoreCase) >= 0))
             return;
 
         // Only auto-create in arena scenes that actually have gameplay platforms/spawner.

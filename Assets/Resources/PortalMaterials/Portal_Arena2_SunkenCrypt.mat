@@ -34,34 +34,34 @@ Material:
     - _EdgeNoiseSpeed: 2.2
     - _EdgeSoftness: 0.035
     - _EdgeWobble: 0.035
-    - _HaloIntensity: 0.35
+    - _HaloIntensity: 1.6
     - _InnerFrameIntensity: 2.2
     - _InnerFrameOffset: 0.075
     - _InnerFrameWidth: 0.05
-    - _InnerIntensity: 0.45
+    - _InnerIntensity: 1.7
     - _MeshExpand: 1
     - _NoiseScale: 3.5
     - _NoiseSpeed: 0.9
-    - _Opacity: 0.42
+    - _Opacity: 0.96
     - _OuterFrameWidth: 0.18
     - _OuterHaloWidth: 0.22
-    - _OuterIntensity: 0.65
+    - _OuterIntensity: 3
     - _Rotation: 0
     - _SparkDensity: 72
-    - _SparkIntensity: 0.25
+    - _SparkIntensity: 2.4
     - _SparkRingBias: 0.7
     - _SparkSize: 0.03
     - _SparkSpeed: 2.5
-    - _SwirlSpeed: 0.45
+    - _SwirlSpeed: 2.1
     - _SwirlStrength: 2.6
     m_Colors:
     - _HoleColor: {r: 0.01, g: 0.01, b: 0.02, a: 1}
-    - _InnerColorA: {r: 0.02, g: 0.04, b: 0.14, a: 1}
-    - _InnerColorB: {r: 0.1, g: 0.24, b: 0.58, a: 1}
-    - _InnerFrameColor: {r: 0.5775, g: 0.714, b: 0.987, a: 1}
-    - _OuterColor: {r: 0.35, g: 0.56, b: 0.98, a: 1}
-    - _OuterGlowColor: {r: 0.2975, g: 0.476, b: 0.83300006, a: 0.85}
+    - _InnerColorA: {r: 0.02, g: 0.06, b: 0.2, a: 1}
+    - _InnerColorB: {r: 0.14, g: 0.48, b: 0.98, a: 1}
+    - _InnerFrameColor: {r: 0.584, g: 0.818, b: 1, a: 1}
+    - _OuterColor: {r: 0.36, g: 0.72, b: 1, a: 1}
+    - _OuterGlowColor: {r: 0.30600002, g: 0.61200005, b: 0.85, a: 0.85}
     - _Size: {r: 0.65, g: 1, b: 0, a: 0}
-    - _SparkColor: {r: 0.61, g: 0.736, b: 0.98800004, a: 1}
+    - _SparkColor: {r: 0.616, g: 0.832, b: 1, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

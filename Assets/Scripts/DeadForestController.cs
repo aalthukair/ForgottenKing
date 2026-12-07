@@ -20,6 +20,12 @@ public class DeadForestController : MonoBehaviour
     public Vector3 playerLevelStartPosition = new Vector3(-21.4f, 4.5f, 0f);
     public string caveHubSceneName = "CaveHub";
 
+    [Header("Difficulty")]
+    [Tooltip("Multiplier for how difficult enemies and The Warden boss are to finish (scales HP, damage, aggression, and defensive combo-breaks). Multiplies with Settings > Enemy Difficulty.")]
+    [Range(0.25f, 4.0f)] public float enemyFinishDifficulty = 1.0f;
+
+    float EffectiveDifficulty => Mathf.Clamp(enemyFinishDifficulty * GameSettings.EnemyDifficulty, 0.25f, 4.0f);
+
     [Header("Portals & Story Landmarks")]
     public GameObject levelPortalObject;
     public PortalVisualController levelPortalVisual;
@@ -226,49 +232,53 @@ public class DeadForestController : MonoBehaviour
         GameObject rat     = FindEnemyPrefab("rat", "rat", 2);
         GameObject bat     = FindEnemyPrefab("bat", "bat", 3);
 
+        float diff = EffectiveDifficulty;
         switch (level)
         {
             case 1: // Grey Edge: learn combat on weak forest shades
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 0.85f, 0.85f, new Vector3(4f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 0.85f, 0.85f, new Vector3(16f, 3.5f, 0f)));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 0.85f, 0.85f, new Vector3(4f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 0.85f, 0.85f, new Vector3(16f, 3.5f, 0f), diff));
                 break;
 
             case 2: // Hanging Roots: shades + slime + torn scholar journal page
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.0f, 1.0f, new Vector3(2f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.0f, 1.0f, new Vector3(15f, 9.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.0f, 1.0f, new Vector3(22f, 3.5f, 0f)));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.0f, 1.0f, new Vector3(2f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.0f, 1.0f, new Vector3(15f, 9.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.0f, 1.0f, new Vector3(22f, 3.5f, 0f), diff));
                 if (tornPageObject != null) tornPageObject.SetActive(true);
                 break;
 
             case 3: // The Hunters' Path: full 4-type squad
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.1f, 1.05f, new Vector3(0f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.1f, 1.05f, new Vector3(12f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(rat,     1.1f, 1.05f, new Vector3(19f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(bat,     1.0f, 1.05f, new Vector3(10f, 11.5f, 0f)));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.1f, 1.05f, new Vector3(0f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.1f, 1.05f, new Vector3(12f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(rat,     1.1f, 1.05f, new Vector3(19f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(bat,     1.0f, 1.05f, new Vector3(10f, 11.5f, 0f), diff));
                 break;
 
             case 4: // Hollow Grove: heavier mix
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.2f, 1.1f, new Vector3(-2f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.2f, 1.1f, new Vector3(18f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.2f, 1.1f, new Vector3(10f, 9.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(rat,     1.15f, 1.1f, new Vector3(23f, 3.5f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(bat,     1.1f, 1.1f, new Vector3(14f, 12.0f, 0f)));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.2f, 1.1f, new Vector3(-2f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(soldier, 1.2f, 1.1f, new Vector3(18f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(slime,   1.2f, 1.1f, new Vector3(10f, 9.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(rat,     1.15f, 1.1f, new Vector3(23f, 3.5f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(bat,     1.1f, 1.1f, new Vector3(14f, 12.0f, 0f), diff));
                 break;
 
-            case 5: // Heart of the Forest: BOSS — THE WARDEN + forest shades
-                wardenBoss = spawner.SpawnSpecificEnemy(soldier, 5.5f, 1.35f, new Vector3(14f, 4.5f, 0f));
+            case 5: // Heart of the Forest: BOSS — THE WARDEN (Full Multi-Phase Boss AI!) + forest shades
+                wardenBoss = spawner.SpawnSpecificEnemy(soldier, 1f, 1f, new Vector3(14f, 4.8f, 0f), 1f);
                 if (wardenBoss != null)
                 {
-                    wardenBoss.enemyName = "THE WARDEN";
-                    wardenBoss.transform.localScale = wardenBoss.transform.localScale * 1.55f;
-                    wardenBoss.knockbackResistance = 0.88f;
-                    wardenBoss.element = Element.Shadow;
-                    wardenBoss.elementValue = 3;
-                    wardenBoss.corpseGlowIntensity = 2.4f;
+                    BossCombatBrain.AttachToBoss(
+                        wardenBoss,
+                        bossName: "THE WARDEN",
+                        scaleMultiplier: 1.55f,
+                        baseHpMultiplier: 6.0f,
+                        difficulty: diff,
+                        bossColor: new Color(0.32f, 0.96f, 0.62f, 1f),
+                        enrageSpeaker: "THE WARDEN ENRAGES",
+                        enrageLine: "Dead roots surge with green fire — The Warden's strikes grow relentless!");
                     AddEnemy(wardenBoss);
                 }
-                AddEnemy(spawner.SpawnSpecificEnemy(bat, 0.9f, 0.95f, new Vector3(6f, 12.0f, 0f)));
-                AddEnemy(spawner.SpawnSpecificEnemy(rat, 0.9f, 0.95f, new Vector3(22f, 3.5f, 0f)));
+                AddEnemy(spawner.SpawnSpecificEnemy(bat, 0.9f, 0.95f, new Vector3(6f, 12.0f, 0f), diff));
+                AddEnemy(spawner.SpawnSpecificEnemy(rat, 0.9f, 0.95f, new Vector3(22f, 3.5f, 0f), diff));
                 break;
         }
     }

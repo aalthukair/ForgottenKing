@@ -216,6 +216,7 @@ public static class GameSettings
     const string KeyMasterVol = "FK_Vol_Master";
     const string KeySfxVol = "FK_Vol_Sfx";
     const string KeyUiVol = "FK_Vol_Ui";
+    const string KeyEnemyDifficulty = "FK_EnemyDifficulty";
     const string KeyInputMode = "FK_InputMode";
     const string KeyKbPrefix = "FK_Bind_KB_";
     const string KeyGpPrefix = "FK_Bind_GP_";
@@ -223,6 +224,7 @@ public static class GameSettings
     const float DefaultMasterVolume = 1.0f;
     const float DefaultSfxVolume = 0.85f;
     const float DefaultUiVolume = 0.80f;
+    const float DefaultEnemyDifficulty = 1.0f;
 
     public static readonly GameAction[] AllActions =
     {
@@ -265,6 +267,7 @@ public static class GameSettings
     static float masterVolume = DefaultMasterVolume;
     static float sfxVolume = DefaultSfxVolume;
     static float uiVolume = DefaultUiVolume;
+    static float enemyDifficulty = DefaultEnemyDifficulty;
     static InputDeviceMode deviceMode = InputDeviceMode.Auto;
     static bool lastUsedGamepad;
 
@@ -340,6 +343,53 @@ public static class GameSettings
             PlayerPrefs.Save();
             OnSettingsChanged?.Invoke();
         }
+    }
+
+    // ==================== ENEMY DIFFICULTY ====================
+
+    /// <summary>
+    /// Global multiplier for how difficult enemies and bosses are to finish
+    /// (0.5 = Easy, 1.0 = Normal, 1.5 = Hard, 2.0 = Brutal, 3.0 = Nightmare).
+    /// Scales enemy health, damage, attack speed/cooldowns, and defensive combo breaks.
+    /// </summary>
+    public static float EnemyDifficulty
+    {
+        get { EnsureInitialized(); return enemyDifficulty; }
+        set
+        {
+            EnsureInitialized();
+            float clamped = Mathf.Clamp(value, 0.5f, 3.0f);
+            if (Mathf.Approximately(enemyDifficulty, clamped)) return;
+            enemyDifficulty = clamped;
+            PlayerPrefs.SetFloat(KeyEnemyDifficulty, enemyDifficulty);
+            PlayerPrefs.Save();
+            OnSettingsChanged?.Invoke();
+        }
+    }
+
+    public static float ComputeDifficultyHealthMult(float difficulty) => Mathf.Clamp(difficulty, 0.25f, 4.0f);
+
+    public static float ComputeDifficultyDamageMult(float difficulty)
+    {
+        float d = Mathf.Clamp(difficulty, 0.25f, 4.0f);
+        return d <= 1f ? Mathf.Lerp(0.55f, 1.0f, (d - 0.25f) / 0.75f)
+                       : Mathf.Lerp(1.0f, 2.15f, (d - 1.0f) / 3.0f);
+    }
+
+    public static float ComputeDifficultyAggressionMult(float difficulty)
+    {
+        float d = Mathf.Clamp(difficulty, 0.25f, 4.0f);
+        return d <= 1f ? Mathf.Lerp(0.75f, 1.0f, (d - 0.25f) / 0.75f)
+                       : Mathf.Lerp(1.0f, 1.55f, (d - 1.0f) / 3.0f);
+    }
+
+    public static string GetDifficultyLabel(float difficulty)
+    {
+        if (difficulty <= 0.65f) return $"EASY ({difficulty:0.0}x)";
+        if (difficulty <= 1.15f) return $"NORMAL ({difficulty:0.0}x)";
+        if (difficulty <= 1.65f) return $"HARD ({difficulty:0.0}x)";
+        if (difficulty <= 2.35f) return $"BRUTAL ({difficulty:0.0}x)";
+        return $"NIGHTMARE ({difficulty:0.0}x)";
     }
 
     // ==================== INPUT DEVICE MODE ====================
@@ -793,6 +843,7 @@ public static class GameSettings
         masterVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyMasterVol, DefaultMasterVolume));
         sfxVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KeySfxVol, DefaultSfxVolume));
         uiVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(KeyUiVol, DefaultUiVolume));
+        enemyDifficulty = Mathf.Clamp(PlayerPrefs.GetFloat(KeyEnemyDifficulty, DefaultEnemyDifficulty), 0.5f, 3.0f);
         AudioListener.volume = masterVolume;
 
         int modeVal = PlayerPrefs.GetInt(KeyInputMode, (int)InputDeviceMode.Auto);
@@ -868,6 +919,8 @@ public static class GameSettings
         EnsureInitialized();
         deviceMode = InputDeviceMode.Auto;
         PlayerPrefs.SetInt(KeyInputMode, (int)deviceMode);
+        enemyDifficulty = DefaultEnemyDifficulty;
+        PlayerPrefs.SetFloat(KeyEnemyDifficulty, enemyDifficulty);
         ResetAudioDefaults();
         ResetKeyboardDefaults();
         ResetControllerDefaults();

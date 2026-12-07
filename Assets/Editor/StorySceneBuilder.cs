@@ -14,9 +14,19 @@ using UnityEngine.Tilemaps;
 /// </summary>
 public static class StorySceneBuilder
 {
-    const string SourceArenaPath = "Assets/Scenes/Arena 1.unity";
-    const string CaveHubPath     = "Assets/Scenes/CaveHub.unity";
-    const string DeadForestPath  = "Assets/Scenes/DeadForest.unity";
+    const string SourceArenaPath  = "Assets/Scenes/Arena 1.unity";
+    const string SourceArena2Path = "Assets/Scenes/Arena 2.unity";
+    const string CaveHubPath      = "Assets/Scenes/CaveHub.unity";
+    const string DeadForestPath   = "Assets/Scenes/DeadForest.unity";
+    const string SunkenCryptPath  = "Assets/Scenes/SunkenCrypt.unity";
+
+    const string CryptBg04Path    = "Assets/Cave Platformer Tileset/Example stage layers/bg_04_dungeon_g.png";
+    const string CryptBg05Path    = "Assets/Cave Platformer Tileset/Example stage layers/bg_05_cave_g.png";
+    const string CryptBg06Path    = "Assets/Cave Platformer Tileset/Example stage layers/bg_06_caveinside_g.png";
+    const string CryptTopsPath    = "Assets/Cave Platformer Tileset/Individual PNG files/Tileset/parallax_cave_tops/parallax_cave_tops_greenish.png";
+    const string CryptWaterDir    = "Assets/Cave Platformer Tileset/Individual PNG files/Tileset/water_animated/water_animated_";
+    const string CryptFountainDir = "Assets/Cave Platformer Tileset/Individual PNG files/Tileset/objects_fountain_animated/objects_fountain_animated_";
+    const string CryptChestDir    = "Assets/Cave Platformer Tileset/Individual PNG files/Tileset/objects_bigchest_animated/objects_bigchest_animated_";
 
     const string PortalPrefabPath     = "Assets/Procedural Portal Effect/Prefabs/Procedural Portal Effect.prefab";
     const string CaveTilesetPath      = "Assets/Cave Platformer Tileset/Enviroment sprite sheets/cave_tileset.png";
@@ -35,17 +45,18 @@ public static class StorySceneBuilder
     const string LeavesPrefabPath     = "Assets/Dark Platformer/Prefabs/Particles/FallingLeaves.prefab";
     const string CutoutMatPath        = "Assets/Resources/PlatformTileCutout.mat";
 
-    [MenuItem("ForgottenKing/Story/Build Cave Hub & Dead Forest Scenes")]
+    [MenuItem("ForgottenKing/Story/Build All Story Scenes (Cave Hub, Dead Forest & Sunken Crypt)")]
     public static void BuildAllStoryScenes()
     {
         BuildCaveHubScene();
         BuildDeadForestScene();
+        BuildSunkenCryptScene();
         UpdateBuildSettings();
 
         EditorSceneManager.OpenScene(CaveHubPath, OpenSceneMode.Single);
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[StorySceneBuilder] Built CaveHub.unity, DeadForest.unity, and updated Build Settings.");
+        Debug.Log("[StorySceneBuilder] Built CaveHub.unity, DeadForest.unity, SunkenCrypt.unity, and updated Build Settings.");
     }
 
     // ==================== 1. CAVE HUB (CHAPTER 2: THE SHATTER) ====================
@@ -142,10 +153,10 @@ public static class StorySceneBuilder
             subtitle: "Arena I • 5 Levels • Clue I & Key I", accent: new Color(0.36f, 0.96f, 0.74f));
 
         var (p2Visual, p2Interact) = BuildPortalLandmark(
-            portalPrefab, "Portal_Arena2_SunkenCrypt", new Vector3(20.5f, 3.3f, 0.35f), new Vector3(3.0f, 4.1f, 1f),
-            new Color(0.35f, 0.56f, 0.98f, 1f), new Color(0.02f, 0.04f, 0.14f, 1f), new Color(0.10f, 0.24f, 0.58f, 1f),
-            active: false, signText: "ARENA II\nTHE SUNKEN CRYPT\n(SEALED)", promptLabel: "INSPECT SUNKEN CRYPT PORTAL",
-            subtitle: "Dormant • Coming Soon", accent: new Color(0.45f, 0.65f, 1f));
+            portalPrefab, "Portal_Arena2_SunkenCrypt", new Vector3(20.5f, 3.3f, 0.35f), new Vector3(3.2f, 4.4f, 1f),
+            new Color(0.36f, 0.72f, 1.0f, 1f), new Color(0.02f, 0.06f, 0.20f, 1f), new Color(0.14f, 0.48f, 0.98f, 1f),
+            active: true, signText: "ARENA II\nTHE SUNKEN CRYPT", promptLabel: "ENTER THE SUNKEN CRYPT",
+            subtitle: "Arena II • 5 Levels • Clue II & Key II", accent: new Color(0.42f, 0.76f, 1f));
 
         var (p3Visual, p3Interact) = BuildPortalLandmark(
             portalPrefab, "Portal_Arena3_EmberSpire", new Vector3(28.5f, 3.3f, 0.35f), new Vector3(3.0f, 4.1f, 1f),
@@ -153,15 +164,19 @@ public static class StorySceneBuilder
             active: false, signText: "ARENA III\nTHE EMBER SPIRE\n(SEALED)", promptLabel: "INSPECT EMBER SPIRE PORTAL",
             subtitle: "Dormant • Coming Soon", accent: new Color(1f, 0.48f, 0.25f));
 
-        // Spawn points
+        // Spawn points (y = 4.6 matches the Player's feet-to-pivot collider height cleanly)
         var spRoot = new GameObject("HubSpawnPoints");
         var entrySp = new GameObject("Spawn_EntryFromShatter").transform;
         entrySp.SetParent(spRoot.transform);
-        entrySp.position = new Vector3(-21.5f, 2.8f, 0f);
+        entrySp.position = new Vector3(-21.5f, 4.6f, 0f);
 
         var returnSp = new GameObject("Spawn_ReturnFromDeadForest").transform;
         returnSp.SetParent(spRoot.transform);
-        returnSp.position = new Vector3(11.5f, 2.8f, 0f);
+        returnSp.position = new Vector3(11.5f, 4.6f, 0f);
+
+        var returnCryptSp = new GameObject("Spawn_ReturnFromSunkenCrypt").transform;
+        returnCryptSp.SetParent(spRoot.transform);
+        returnCryptSp.position = new Vector3(20.0f, 4.6f, 0f);
 
         // Place Player cleanly at entry spawn
         var player = Object.FindAnyObjectByType<PlayerController>();
@@ -175,6 +190,7 @@ public static class StorySceneBuilder
         var hub = ctrlGO.AddComponent<CaveHubController>();
         hub.entrySpawnPoint = entrySp;
         hub.returnFromForestSpawnPoint = returnSp;
+        hub.returnFromCryptSpawnPoint = returnCryptSp;
         hub.closedShatterInteractable = closedInteract;
         hub.scholarLetterInteractable = letterInteract;
         hub.sealedDoorInteractable = doorInteract;
@@ -192,6 +208,7 @@ public static class StorySceneBuilder
         hub.chamberLights = chamberLights;
         hub.hopeLights = hopeLights;
         hub.deadForestSceneName = "DeadForest";
+        hub.sunkenCryptSceneName = "SunkenCrypt";
 
         // Atmospheric floating cave dust particles
         var dustPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(DustMotesPrefabPath);
@@ -315,7 +332,144 @@ public static class StorySceneBuilder
         Debug.Log("[StorySceneBuilder] Saved " + DeadForestPath);
     }
 
-    // ==================== 3. BUILD SETTINGS ====================
+    // ==================== 3. SUNKEN CRYPT (CHAPTER 4: ARENA II) ====================
+
+    [MenuItem("ForgottenKing/Story/Build Sunken Crypt Scene Only")]
+    public static void BuildSunkenCryptScene()
+    {
+        EnsureDirectories();
+
+        // Clone Arena 2 so its unique tiered royal crypt platform geometry (bottom + wide gallery + upper dais),
+        // PlatformEntries, BoxColliders, A* graph, SpawnController, Player, and HUD remain 100% intact.
+        if (File.Exists(SunkenCryptPath)) AssetDatabase.DeleteAsset(SunkenCryptPath);
+        string src = File.Exists(SourceArena2Path) ? SourceArena2Path : SourceArenaPath;
+        AssetDatabase.CopyAsset(src, SunkenCryptPath);
+        AssetDatabase.Refresh();
+
+        Scene scene = EditorSceneManager.OpenScene(SunkenCryptPath, OpenSceneMode.Single);
+
+        // Remove Arena 2's forest backdrop & any stray tilemap/enemies so our flooded Sunken Crypt shines
+        DestroyRootsByName(scene, "Backgrounds", "PlatformTilesGrid", "ArenaPlatformTilemap", "Enemy", "Enemy(Clone)");
+
+        var spawner = Object.FindAnyObjectByType<SpawnController>();
+        if (spawner != null)
+        {
+            spawner.spawnOnStart = false;
+            spawner.autoAdvanceRounds = false;
+            spawner.showRoundUI = false;
+        }
+
+        // Abyssal sapphire-teal lighting & camera backdrop
+        var cam = Camera.main;
+        if (cam != null)
+        {
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.02f, 0.045f, 0.085f, 1f);
+        }
+
+        Light mainDirLight = null;
+        foreach (var lt in Object.FindObjectsByType<Light>(FindObjectsInactive.Include))
+        {
+            if (lt.type == LightType.Directional)
+            {
+                lt.color = new Color(0.56f, 0.78f, 0.94f);
+                lt.intensity = 0.88f;
+                mainDirLight = lt;
+            }
+        }
+
+        // Paint Ancient Grey Crypt Stone Tilemap non-destructively over Arena 2's exact platform colliders
+        Physics.SyncTransforms();
+        BuildCryptStoneTilemap(scene);
+
+        // Build flooded crypt halls, animated black-water tide, animated marble fountains, broken king statues, blue braziers & mist
+        Transform floodWaterRoot = BuildSunkenCryptEnvironment();
+
+        var portalPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PortalPrefabPath);
+
+        // Level Advance Portal (sapphire vortex on right after clearing Levels 1-4)
+        var (lvlVisual, lvlInteract) = BuildPortalLandmark(
+            portalPrefab, "CryptLevelPortal", new Vector3(23f, 3.3f, 0.35f), new Vector3(3.2f, 4.4f, 1f),
+            new Color(0.38f, 0.72f, 1.0f, 1f), new Color(0.02f, 0.06f, 0.18f, 1f), new Color(0.16f, 0.48f, 0.96f, 1f),
+            active: true, signText: "NEXT LEVEL", promptLabel: "ENTER NEXT LEVEL",
+            subtitle: "Descend deeper into the Sunken Crypt", accent: new Color(0.44f, 0.78f, 1f));
+        lvlInteract.priority = 3;
+        lvlVisual.gameObject.SetActive(false);
+
+        // Return to Cave Hub Portal (appears after defeating Level 5 Boss: The Royal Guard)
+        var (retVisual, retInteract) = BuildPortalLandmark(
+            portalPrefab, "CryptReturnToCavePortal", new Vector3(23f, 3.3f, 0.35f), new Vector3(3.4f, 4.6f, 1f),
+            new Color(0.58f, 0.88f, 1.0f, 1f), new Color(0.03f, 0.08f, 0.22f, 1f), new Color(0.24f, 0.64f, 1.0f, 1f),
+            active: false, signText: "RETURN TO\nTHE CAVE HUB", promptLabel: "RETURN TO THE CAVE HUB",
+            subtitle: "Carry Key II to the Sealed Chamber Door", accent: new Color(0.58f, 0.88f, 1f));
+        retVisual.gameObject.SetActive(false);
+
+        // Level 2 Landmark: Royal Portrait of the Old King on the wide middle gallery (y = 6.5)
+        var portraitInteract = BuildCryptPortraitProp(new Vector3(0f, 6.5f, 0.05f));
+        portraitInteract.gameObject.SetActive(false);
+
+        // Level 3 Interactive Mechanic: Crimson Necromantic Ossuary Seal on the middle gallery (y = 6.5)
+        var sealInteract = BuildCryptSigilProp(
+            new Vector3(0f, 6.5f, 0.05f),
+            "CryptOssuarySeal",
+            "OSSUARY SEAL\n[E] SHATTER",
+            "SHATTER OSSUARY SEAL",
+            "Stop the undead soldiers from rising again",
+            new Color(0.95f, 0.32f, 0.72f),
+            priority: 4);
+        sealInteract.gameObject.SetActive(false);
+
+        // Level 4 Landmark: Glowing Sorcerer's Mark on the middle gallery (y = 6.5)
+        var markInteract = BuildCryptSigilProp(
+            new Vector3(0f, 6.5f, 0.05f),
+            "CryptSorcererMark",
+            "SORCERER'S\nMARK",
+            "INSPECT SORCERER'S MARK",
+            "The same arcane seal from the Forbidden Library",
+            new Color(0.68f, 0.44f, 1.0f),
+            priority: 3);
+        markInteract.gameObject.SetActive(false);
+
+        // Level 5 Reward: The Empty Royal Sarcophagus (Clue II & Key II)
+        var tombInteract = BuildEmptyTombAltar(new Vector3(10f, 0.5f, 0.05f));
+        tombInteract.gameObject.SetActive(false);
+
+        // Place player cleanly at western crypt entry
+        var player = Object.FindAnyObjectByType<PlayerController>();
+        if (player != null)
+        {
+            player.transform.position = new Vector3(-22f, 4.6f, 0f);
+        }
+
+        // Wire SunkenCryptController
+        var ctrlGO = new GameObject("SunkenCryptController");
+        var crypt = ctrlGO.AddComponent<SunkenCryptController>();
+        crypt.spawner = spawner;
+        crypt.mainDirectionalLight = mainDirLight;
+        crypt.floodWaterLayer = floodWaterRoot;
+        crypt.playerLevelStartPosition = new Vector3(-22f, 4.6f, 0f);
+        crypt.caveHubSceneName = "CaveHub";
+        crypt.levelPortalObject = lvlVisual.gameObject;
+        crypt.levelPortalVisual = lvlVisual;
+        crypt.levelPortalInteractable = lvlInteract;
+        crypt.returnPortalObject = retVisual.gameObject;
+        crypt.returnPortalVisual = retVisual;
+        crypt.returnPortalInteractable = retInteract;
+        crypt.kingPortraitObject = portraitInteract.gameObject;
+        crypt.kingPortraitInteractable = portraitInteract;
+        crypt.ossuarySealObject = sealInteract.gameObject;
+        crypt.ossuarySealInteractable = sealInteract;
+        crypt.sorcererMarkObject = markInteract.gameObject;
+        crypt.sorcererMarkInteractable = markInteract;
+        crypt.emptyTombObject = tombInteract.gameObject;
+        crypt.emptyTombInteractable = tombInteract;
+
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene, SunkenCryptPath);
+        Debug.Log("[StorySceneBuilder] Saved " + SunkenCryptPath);
+    }
+
+    // ==================== 4. BUILD SETTINGS ====================
 
     [MenuItem("ForgottenKing/Story/Update Build Settings")]
     public static void UpdateBuildSettings()
@@ -324,6 +478,7 @@ public static class StorySceneBuilder
         {
             CaveHubPath,
             DeadForestPath,
+            SunkenCryptPath,
             "Assets/Scenes/Arena 1.unity",
             "Assets/Scenes/Arena 2.unity",
             "Assets/Scenes/Arena 3.unity",
@@ -339,7 +494,7 @@ public static class StorySceneBuilder
             }
         }
         EditorBuildSettings.scenes = buildScenes.ToArray();
-        Debug.Log($"[StorySceneBuilder] Updated Build Settings with {buildScenes.Count} scenes (0 = CaveHub, 1 = DeadForest).");
+        Debug.Log($"[StorySceneBuilder] Updated Build Settings with {buildScenes.Count} scenes (0 = CaveHub, 1 = DeadForest, 2 = SunkenCrypt).");
     }
 
     // ==================== HELPERS ====================
@@ -1017,7 +1172,424 @@ public static class StorySceneBuilder
             importer.textureType = TextureImporterType.Sprite;
             importer.spriteImportMode = SpriteImportMode.Single;
             importer.spritePixelsToUnits = ppu;
+            importer.filterMode = FilterMode.Point;
             importer.SaveAndReimport();
         }
+    }
+
+    // ==================== SUNKEN CRYPT VISUAL HELPERS ====================
+
+    static void BuildCryptStoneTilemap(Scene scene)
+    {
+        // Grey ancient crypt masonry from cave_tileset.png (distinct from CaveHub indigo & DeadForest moss)
+        Sprite floorA = LoadSubSprite(CaveTilesetPath, "tileset-cave_0");
+        Sprite floorB = LoadSubSprite(CaveTilesetPath, "tileset-cave_1");
+        Sprite platL  = LoadSubSprite(CaveTilesetPath, "tileset-cave_104");
+        Sprite platM1 = LoadSubSprite(CaveTilesetPath, "tileset-cave_105");
+        Sprite platM2 = LoadSubSprite(CaveTilesetPath, "tileset-cave_106");
+        Sprite platR  = LoadSubSprite(CaveTilesetPath, "tileset-cave_107");
+        Sprite bedrock = EnsureCryptBedrock16SpriteAsset();
+
+        Tile tFloorA = EnsureTileAsset("Assets/Resources/CaveTiles/CryptTopStoneA.asset", floorA);
+        Tile tFloorB = EnsureTileAsset("Assets/Resources/CaveTiles/CryptTopStoneB.asset", floorB != null ? floorB : floorA);
+        Tile tFill   = EnsureTileAsset("Assets/Resources/CaveTiles/CryptFillStone.asset", bedrock);
+        Tile tPlatL  = EnsureTileAsset("Assets/Resources/CaveTiles/CryptPlatLeft.asset", platL != null ? platL : floorA);
+        Tile tPlatM1 = EnsureTileAsset("Assets/Resources/CaveTiles/CryptPlatMid1.asset", platM1 != null ? platM1 : floorA);
+        Tile tPlatM2 = EnsureTileAsset("Assets/Resources/CaveTiles/CryptPlatMid2.asset", platM2 != null ? platM2 : floorB);
+        Tile tPlatR  = EnsureTileAsset("Assets/Resources/CaveTiles/CryptPlatRight.asset", platR != null ? platR : floorA);
+
+        var gridGO = new GameObject("CryptStoneTilesGrid");
+        gridGO.transform.position = new Vector3(0f, -0.5f, 0.5f);
+        gridGO.transform.localScale = new Vector3(6.25f, 6.25f, 1f); // 16px @ 100 PPU = 0.16u * 6.25 = 1.0u!
+        var grid = gridGO.AddComponent<Grid>();
+        grid.cellSize = new Vector3(0.16f, 0.16f, 0f);
+
+        var tmGO = new GameObject("CryptStoneTilemap");
+        tmGO.transform.SetParent(gridGO.transform, false);
+        var tm = tmGO.AddComponent<Tilemap>();
+        var tr = tmGO.AddComponent<TilemapRenderer>();
+        var cutoutMat = AssetDatabase.LoadAssetAtPath<Material>(CutoutMatPath);
+        if (cutoutMat != null) tr.sharedMaterial = cutoutMat;
+        tr.sortingOrder = 0;
+
+        // Scan Ground-layer BoxColliders non-destructively (never modifying colliders, PlatformEntries, or A*)
+        var allCols = Object.FindObjectsByType<BoxCollider>(FindObjectsInactive.Include);
+        foreach (var col in allCols)
+        {
+            if (col == null || !col.enabled || col.isTrigger) continue;
+            if (col.gameObject.layer != 6) continue;
+            if (col.GetComponent<PlayerController>() != null || col.GetComponent<Enemy>() != null) continue;
+
+            string n = col.gameObject.name.ToLowerInvariant();
+            Bounds b = col.bounds;
+            bool isWall = b.size.y > b.size.x * 1.5f;
+            bool isCeil = !isWall && (n.Contains("top") || n.Contains("ceil") || b.center.y > 18f);
+
+            // Hide graybox cube renderers on all bounds & platforms while keeping 3D colliders untouched
+            var mr = col.GetComponent<MeshRenderer>();
+            if (mr != null) mr.enabled = false;
+
+            if (isWall || isCeil) continue;
+
+            int minX = Mathf.RoundToInt(b.min.x);
+            int maxX = Mathf.RoundToInt(b.max.x) - 1;
+            int topY = Mathf.RoundToInt(b.max.y - (-0.5f)) - 1;
+            if (maxX < minX) maxX = minX;
+
+            bool isBottomFloor = n.Contains("bottom") || n.Contains("floor") || topY <= 1;
+            if (isBottomFloor)
+            {
+                for (int x = minX; x <= maxX; x++)
+                {
+                    tm.SetTile(new Vector3Int(x, topY, 0), ((x & 1) == 0) ? tFloorA : tFloorB);
+                    for (int y = topY - 1; y >= topY - 5; y--)
+                        tm.SetTile(new Vector3Int(x, y, 0), tFill);
+                }
+            }
+            else
+            {
+                // Crisp grey crypt stone ledges for elevated galleries
+                for (int x = minX; x <= maxX; x++)
+                {
+                    Tile t = (x == minX) ? tPlatL : (x == maxX ? tPlatR : (((x & 1) == 0) ? tPlatM1 : tPlatM2));
+                    tm.SetTile(new Vector3Int(x, topY, 0), t);
+                }
+            }
+        }
+        tm.RefreshAllTiles();
+    }
+
+    static Transform BuildSunkenCryptEnvironment()
+    {
+        var root = new GameObject("SunkenCryptEnvironment");
+
+        EnsureSpriteImport(CryptBg04Path, 100f);
+        EnsureSpriteImport(CryptBg05Path, 100f);
+        EnsureSpriteImport(CryptBg06Path, 100f);
+        EnsureSpriteImport(CryptTopsPath, 100f);
+
+        Sprite bg04 = AssetDatabase.LoadAssetAtPath<Sprite>(CryptBg04Path);
+        Sprite bg05 = AssetDatabase.LoadAssetAtPath<Sprite>(CryptBg05Path);
+        Sprite bg06 = AssetDatabase.LoadAssetAtPath<Sprite>(CryptBg06Path);
+        Sprite tops = AssetDatabase.LoadAssetAtPath<Sprite>(CryptTopsPath);
+        Sprite statue = AssetDatabase.LoadAssetAtPath<Sprite>(ForgottenStatuePath);
+        Sprite square = EnsureWhiteSquareSpriteAsset();
+
+        // Layered flooded dungeon halls (tinted abyssal sea-blue & slate) across x = -30, 0, +30
+        float[] xs = { -30f, 0f, 30f };
+        for (int i = 0; i < xs.Length; i++)
+        {
+            if (bg04 != null)
+                CreateSpriteObj(root.transform, $"CryptLayer_Deep_{i}", bg04, new Vector3(xs[i], 6.5f, 18f), new Vector3(4.6f, 4.6f, 1f), new Color(0.14f, 0.24f, 0.36f, 1f), -30);
+            if (bg05 != null)
+                CreateSpriteObj(root.transform, $"CryptLayer_Mid_{i}", bg05, new Vector3(xs[i], 6.5f, 14f), new Vector3(4.6f, 4.6f, 1f), new Color(0.20f, 0.34f, 0.48f, 1f), -20);
+            if (bg06 != null)
+                CreateSpriteObj(root.transform, $"CryptLayer_Near_{i}", bg06, new Vector3(xs[i], 6.5f, 10f), new Vector3(4.6f, 4.6f, 1f), new Color(0.30f, 0.44f, 0.58f, 1f), -10);
+            if (tops != null)
+                CreateSpriteObj(root.transform, $"CryptCeiling_{i}", tops, new Vector3(xs[i], 19.5f, 4f), new Vector3(4.6f, -4.6f, 1f), new Color(0.16f, 0.28f, 0.40f, 1f), -5);
+        }
+
+        // Animated marble water fountains flanking the flooded royal hall
+        var fountainFrames = new List<Sprite>();
+        for (int i = 0; i <= 8; i++)
+        {
+            string p = $"{CryptFountainDir}{i}.png";
+            EnsureSpriteImport(p, 100f);
+            var s = AssetDatabase.LoadAssetAtPath<Sprite>(p);
+            if (s != null) fountainFrames.Add(s);
+        }
+        float[] fountainXs = { -16.5f, 16.5f };
+        for (int i = 0; i < fountainXs.Length; i++)
+        {
+            var fgo = new GameObject($"RoyalFountain_{i}");
+            fgo.transform.SetParent(root.transform);
+            fgo.transform.position = new Vector3(fountainXs[i], 2.9f, 2.2f);
+            fgo.transform.localScale = new Vector3(7.5f, 7.5f, 1f);
+            var sr = fgo.AddComponent<SpriteRenderer>();
+            if (fountainFrames.Count > 0) sr.sprite = fountainFrames[0];
+            sr.color = new Color(0.72f, 0.86f, 1.0f, 0.94f);
+            sr.sortingOrder = -4;
+            var anim = fgo.AddComponent<SpriteFrameAnimator>();
+            anim.frames = fountainFrames.ToArray();
+            anim.fps = 8f;
+        }
+
+        // Ancient weathered king statues guarding the drowned hall & middle gallery
+        if (statue != null)
+        {
+            Vector3[] statuePos =
+            {
+                new Vector3(-25f, 2.0f, 2.4f),
+                new Vector3(-11f, 8.0f, 2.2f),
+                new Vector3( 11f, 8.0f, 2.2f),
+                new Vector3( 25f, 2.0f, 2.4f)
+            };
+            for (int i = 0; i < statuePos.Length; i++)
+            {
+                float dir = (i < 2) ? 1f : -1f;
+                CreateSpriteObj(root.transform, $"BrokenKingStatue_{i}", statue, statuePos[i], new Vector3(dir * 0.27f, 0.27f, 1f), new Color(0.56f, 0.72f, 0.88f, 0.85f), -3);
+            }
+        }
+
+        // Cold spectral-blue crypt braziers across the floor & elevated gallery
+        var fireFrames = new List<Sprite>();
+        for (int i = 21; i <= 26; i++)
+        {
+            Sprite s = LoadSubSprite(MiscAnimSheetPath, $"objects-animated-1_{i}");
+            if (s != null) fireFrames.Add(s);
+        }
+        Vector3[] brazierPos =
+        {
+            new Vector3(-19.5f, 1.15f, 1.1f),
+            new Vector3(-6.5f,  1.15f, 1.1f),
+            new Vector3( 6.5f,  1.15f, 1.1f),
+            new Vector3( 19.5f, 1.15f, 1.1f),
+            new Vector3(-8.0f,  7.15f, 1.1f),
+            new Vector3( 8.0f,  7.15f, 1.1f),
+            new Vector3( 0.0f, 13.15f, 1.1f)
+        };
+        for (int i = 0; i < brazierPos.Length; i++)
+        {
+            var bgo = new GameObject($"CryptBrazier_{i}");
+            bgo.transform.SetParent(root.transform);
+            bgo.transform.position = brazierPos[i];
+            bgo.transform.localScale = new Vector3(7.0f, 7.0f, 1f);
+            var sr = bgo.AddComponent<SpriteRenderer>();
+            if (fireFrames.Count > 0) sr.sprite = fireFrames[0];
+            sr.color = new Color(0.45f, 0.82f, 1.0f, 1f);
+            sr.sortingOrder = -2;
+            var anim = bgo.AddComponent<SpriteFrameAnimator>();
+            anim.frames = fireFrames.ToArray();
+            anim.fps = 9f;
+
+            var lgo = new GameObject("CryptFlameLight");
+            lgo.transform.SetParent(bgo.transform, false);
+            lgo.transform.localPosition = new Vector3(0f, 0.18f, -0.35f);
+            var lt = lgo.AddComponent<Light>();
+            lt.type = LightType.Point;
+            lt.color = new Color(0.38f, 0.74f, 1.0f);
+            lt.range = 15f;
+            lt.intensity = 2.4f;
+        }
+
+        // Animated Black-Water Flood Layer across the crypt floor (rises gently during Level 2: Hall of Crowns!)
+        var waterRoot = new GameObject("CryptFloodWater");
+        waterRoot.transform.SetParent(root.transform);
+        waterRoot.transform.position = new Vector3(0f, 0.85f, 0.85f);
+
+        var waterFrames = new List<Sprite>();
+        for (int i = 0; i <= 3; i++)
+        {
+            string wp = $"{CryptWaterDir}{i}.png";
+            EnsureSpriteImport(wp, 100f);
+            var ws = AssetDatabase.LoadAssetAtPath<Sprite>(wp);
+            if (ws != null) waterFrames.Add(ws);
+        }
+        // 80px @ 100 PPU * 6.25 scale = 5.0u wide each -> 16 strips cover x = -37.5..+37.5 seamlessly
+        for (int i = 0; i < 16; i++)
+        {
+            float wx = -37.5f + i * 5.0f;
+            var wgo = new GameObject($"FloodWave_{i}");
+            wgo.transform.SetParent(waterRoot.transform, false);
+            wgo.transform.localPosition = new Vector3(wx, 0f, 0f);
+            wgo.transform.localScale = new Vector3(6.25f, 6.25f, 1f);
+            var sr = wgo.AddComponent<SpriteRenderer>();
+            if (waterFrames.Count > 0) sr.sprite = waterFrames[0];
+            sr.color = new Color(0.28f, 0.56f, 0.82f, 0.58f);
+            sr.sortingOrder = 1;
+            var anim = wgo.AddComponent<SpriteFrameAnimator>();
+            anim.frames = waterFrames.ToArray();
+            anim.fps = 5.5f;
+        }
+        // Translucent abyssal water body under the wave crest
+        CreateSpriteObj(waterRoot.transform, "FloodWaterDepth", square, new Vector3(0f, -1.5f, 0.05f), new Vector3(80f, 2.2f, 1f), new Color(0.06f, 0.18f, 0.34f, 0.48f), 1);
+
+        // Drifting crypt mist motes
+        var dustPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(DustMotesPrefabPath);
+        if (dustPrefab != null)
+        {
+            var dust = (GameObject)PrefabUtility.InstantiatePrefab(dustPrefab);
+            dust.name = "CryptMistMotes";
+            dust.transform.SetParent(root.transform);
+            dust.transform.position = new Vector3(0f, 8f, 2.0f);
+            dust.transform.localScale = new Vector3(3.6f, 2.4f, 1f);
+        }
+
+        return waterRoot.transform;
+    }
+
+    static WorldInteractable BuildCryptPortraitProp(Vector3 pos)
+    {
+        var go = new GameObject("CryptKingPortrait");
+        go.transform.position = pos;
+
+        Sprite square = EnsureWhiteSquareSpriteAsset();
+        EnsureSpriteImport(ParchmentPath, 100f);
+        Sprite parch = AssetDatabase.LoadAssetAtPath<Sprite>(ParchmentPath);
+
+        // Ornate gilded royal portrait frame
+        CreateSpriteObj(go.transform, "FrameOuter", square, new Vector3(0f, 2.0f, 0.14f), new Vector3(2.4f, 3.0f, 1f), new Color(0.68f, 0.54f, 0.24f, 1f), 1);
+        CreateSpriteObj(go.transform, "CanvasInner", square, new Vector3(0f, 2.0f, 0.11f), new Vector3(2.0f, 2.6f, 1f), new Color(0.10f, 0.14f, 0.24f, 1f), 2);
+        // Silhouetted crowned royal bust inside the portrait
+        CreateSpriteObj(go.transform, "KingShoulders", square, new Vector3(0f, 1.35f, 0.08f), new Vector3(1.45f, 0.9f, 1f), new Color(0.24f, 0.34f, 0.52f, 1f), 3);
+        CreateSpriteObj(go.transform, "KingHead",      square, new Vector3(0f, 2.15f, 0.07f), new Vector3(0.68f, 0.72f, 1f), new Color(0.55f, 0.64f, 0.78f, 1f), 3);
+        CreateSpriteObj(go.transform, "KingCrown",     square, new Vector3(0f, 2.66f, 0.06f), new Vector3(0.84f, 0.28f, 1f), new Color(1.0f, 0.84f, 0.30f, 1f), 4);
+        if (parch != null)
+            CreateSpriteObj(go.transform, "Plaque", parch, new Vector3(0f, 0.45f, 0.05f), new Vector3(0.18f, 0.12f, 1f), new Color(0.95f, 0.88f, 0.68f, 0.9f), 4);
+
+        CreateWorldSign(go.transform, "PORTRAIT OF\nTHE OLD KING", new Vector3(0f, 4.1f, -0.2f), new Color(0.96f, 0.86f, 0.52f));
+
+        var ltGO = new GameObject("PortraitLight");
+        ltGO.transform.SetParent(go.transform, false);
+        ltGO.transform.localPosition = new Vector3(0f, 2.2f, -1.4f);
+        var lt = ltGO.AddComponent<Light>();
+        lt.type = LightType.Point;
+        lt.color = new Color(0.95f, 0.82f, 0.45f);
+        lt.range = 10f;
+        lt.intensity = 2.8f;
+
+        var inter = go.AddComponent<WorldInteractable>();
+        inter.promptLabel = "INSPECT ROYAL PORTRAIT";
+        inter.secondarySubtitle = "Hall of Crowns • An eerie resemblance";
+        inter.accentColor = new Color(0.95f, 0.84f, 0.46f, 1f);
+        inter.interactRadius = 3.6f;
+        inter.promptOffset = new Vector3(0f, 4.7f, 0f);
+        inter.priority = 3;
+        return inter;
+    }
+
+    static WorldInteractable BuildCryptSigilProp(
+        Vector3 pos,
+        string objName,
+        string signText,
+        string promptLabel,
+        string subtitle,
+        Color accent,
+        int priority)
+    {
+        var go = new GameObject(objName);
+        go.transform.position = pos;
+
+        Sprite square = EnsureWhiteSquareSpriteAsset();
+
+        // Layered rotated arcane diamonds forming a crisp glowing royal seal
+        var outer = CreateSpriteObj(go.transform, "SigilOuter", square, new Vector3(0f, 1.9f, 0.10f), new Vector3(2.1f, 2.1f, 1f), new Color(accent.r, accent.g, accent.b, 0.38f), 2);
+        outer.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+
+        var mid = CreateSpriteObj(go.transform, "SigilMid", square, new Vector3(0f, 1.9f, 0.08f), new Vector3(1.55f, 1.55f, 1f), new Color(0.06f, 0.05f, 0.12f, 0.92f), 3);
+        mid.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+
+        var inner = CreateSpriteObj(go.transform, "SigilCore", square, new Vector3(0f, 1.9f, 0.06f), new Vector3(1.05f, 1.05f, 1f), accent, 4);
+        inner.transform.localRotation = Quaternion.Euler(0f, 0f, 0f);
+
+        var center = CreateSpriteObj(go.transform, "SigilEye", square, new Vector3(0f, 1.9f, 0.04f), new Vector3(0.42f, 0.42f, 1f), Color.white, 5);
+        center.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
+
+        CreateWorldSign(go.transform, signText, new Vector3(0f, 3.85f, -0.2f), Color.Lerp(accent, Color.white, 0.35f));
+
+        var ltGO = new GameObject("SigilLight");
+        ltGO.transform.SetParent(go.transform, false);
+        ltGO.transform.localPosition = new Vector3(0f, 2.0f, -1.4f);
+        var lt = ltGO.AddComponent<Light>();
+        lt.type = LightType.Point;
+        lt.color = accent;
+        lt.range = 12f;
+        lt.intensity = 3.6f;
+
+        var inter = go.AddComponent<WorldInteractable>();
+        inter.promptLabel = promptLabel;
+        inter.secondarySubtitle = subtitle;
+        inter.accentColor = accent;
+        inter.interactRadius = 3.8f;
+        inter.promptOffset = new Vector3(0f, 4.5f, 0f);
+        inter.priority = priority;
+        return inter;
+    }
+
+    static WorldInteractable BuildEmptyTombAltar(Vector3 pos)
+    {
+        var go = new GameObject("Key2_Clue2_EmptyTomb");
+        go.transform.position = pos;
+
+        var chestFrames = new List<Sprite>();
+        for (int i = 0; i <= 7; i++)
+        {
+            string p = $"{CryptChestDir}{i}.png";
+            EnsureSpriteImport(p, 100f);
+            var s = AssetDatabase.LoadAssetAtPath<Sprite>(p);
+            if (s != null) chestFrames.Add(s);
+        }
+
+        var tombGO = new GameObject("RoyalSarcophagus");
+        tombGO.transform.SetParent(go.transform, false);
+        tombGO.transform.localPosition = new Vector3(0f, 0.95f, -0.05f);
+        tombGO.transform.localScale = new Vector3(8.5f, 8.5f, 1f);
+        var sr = tombGO.AddComponent<SpriteRenderer>();
+        sr.sprite = chestFrames.Count > 0 ? chestFrames[0] : EnsureWhiteSquareSpriteAsset();
+        sr.color = new Color(0.88f, 0.94f, 1f, 1f);
+        sr.sortingOrder = 3;
+        if (chestFrames.Count > 1)
+        {
+            var anim = tombGO.AddComponent<SpriteFrameAnimator>();
+            anim.frames = chestFrames.ToArray();
+            anim.fps = 6f;
+        }
+
+        var ltGO = new GameObject("TombLight");
+        ltGO.transform.SetParent(go.transform, false);
+        ltGO.transform.localPosition = new Vector3(0f, 1.8f, -1.4f);
+        var lt = ltGO.AddComponent<Light>();
+        lt.type = LightType.Point;
+        lt.color = new Color(0.48f, 0.80f, 1.0f);
+        lt.range = 14f;
+        lt.intensity = 4.0f;
+
+        CreateWorldSign(go.transform, "THE EMPTY TOMB\nCLUE II & KEY II", new Vector3(0f, 3.1f, -0.2f), new Color(0.68f, 0.90f, 1.0f));
+
+        var inter = go.AddComponent<WorldInteractable>();
+        inter.promptLabel = "INSPECT THE EMPTY TOMB (CLUE II & KEY II)";
+        inter.secondarySubtitle = "Carved inside the King's sarcophagus";
+        inter.accentColor = new Color(0.52f, 0.84f, 1f, 1f);
+        inter.interactRadius = 3.8f;
+        inter.promptOffset = new Vector3(0f, 3.8f, 0f);
+        inter.priority = 5;
+        return inter;
+    }
+
+    static Sprite EnsureCryptBedrock16SpriteAsset()
+    {
+        const string texPath = "Assets/Resources/CaveTiles/CryptBedrock16.png";
+        var tex = new Texture2D(16, 16, TextureFormat.RGBA32, false);
+        Color baseStone = new Color(0.085f, 0.125f, 0.175f, 1f);
+        Color darkCrack = new Color(0.055f, 0.085f, 0.125f, 1f);
+        Color litSpeck  = new Color(0.135f, 0.195f, 0.265f, 1f);
+
+        for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+        {
+            int h = (x * 73856093 ^ y * 19349663) & 31;
+            Color c = baseStone;
+            if (h == 2 || h == 13 || h == 25 || (y == 6 && (x == 4 || x == 5 || x == 12)) || (y == 12 && (x == 7 || x == 8)))
+                c = darkCrack;
+            else if (h == 7 || h == 21)
+                c = litSpeck;
+            tex.SetPixel(x, y, c);
+        }
+        tex.Apply();
+        File.WriteAllBytes(texPath, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(texPath, ImportAssetOptions.ForceUpdate);
+
+        var importer = AssetImporter.GetAtPath(texPath) as TextureImporter;
+        if (importer != null)
+        {
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single;
+            importer.spritePixelsToUnits = 100f;
+            importer.filterMode = FilterMode.Point;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.SaveAndReimport();
+        }
+        return AssetDatabase.LoadAssetAtPath<Sprite>(texPath);
     }
 }

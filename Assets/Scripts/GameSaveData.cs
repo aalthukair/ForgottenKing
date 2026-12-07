@@ -30,6 +30,24 @@ public static class GameSaveData
     const string KeyStoryReadLetter2 = "FK_Story_ReadLetter2";
     const string KeyStoryReadTornPage = "FK_Story_ReadTornPage";
     const string KeyStoryReturningFromForest = "FK_Story_ReturningFromForest";
+    const string KeyStoryHasKey2 = "FK_Story_HasKey2";
+    const string KeyStoryHasClue2 = "FK_Story_HasClue2";
+    const string KeyStoryPlacedKey2 = "FK_Story_PlacedKey2";
+    const string KeyStoryReadLetter3 = "FK_Story_ReadLetter3";
+    const string KeyStoryReadCryptPortrait = "FK_Story_ReadCryptPortrait";
+    const string KeyStoryReadCryptMark = "FK_Story_ReadCryptMark";
+    const string KeyStoryReturningFromCrypt = "FK_Story_ReturningFromCrypt";
+    const string KeyStoryMetMother = "FK_Story_MetMother";
+    const string KeyStoryMetBoy = "FK_Story_MetBoy";
+    const string KeyStorySawDrawing = "FK_Story_SawDrawing";
+    const string KeyStoryTalkedGuard = "FK_Story_TalkedGuard";
+    const string KeyStoryUnlockedLibrary = "FK_Story_UnlockedLibrary";
+    const string KeyStoryLibPage1 = "FK_Story_LibPage1";
+    const string KeyStoryLibPage2 = "FK_Story_LibPage2";
+    const string KeyStoryLibPage3 = "FK_Story_LibPage3";
+    const string KeyStoryLibPage4 = "FK_Story_LibPage4";
+    const string KeyStoryEnteredShatter = "FK_Story_EnteredShatter";
+    const string KeyStoryReturningFromLibrary = "FK_Story_ReturningFromLibrary";
 
     /// <summary>True once the player has started a run at least once.</summary>
     public static bool HasSave => PlayerPrefs.GetInt(KeyHasPlayed, 0) == 1;
@@ -100,7 +118,101 @@ public static class GameSaveData
         get => PlayerPrefs.GetInt(KeyStoryReturningFromForest, 0) == 1;
         set { PlayerPrefs.SetInt(KeyStoryReturningFromForest, value ? 1 : 0); PlayerPrefs.Save(); }
     }
-    public static int StoryKeyCount => StoryHasKey1 ? 1 : 0;
+    public static bool StoryHasKey2
+    {
+        get => PlayerPrefs.GetInt(KeyStoryHasKey2, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryHasKey2, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryHasClue2
+    {
+        get => PlayerPrefs.GetInt(KeyStoryHasClue2, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryHasClue2, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryPlacedKey2
+    {
+        get => PlayerPrefs.GetInt(KeyStoryPlacedKey2, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryPlacedKey2, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadCaveLetter3
+    {
+        get => PlayerPrefs.GetInt(KeyStoryReadLetter3, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryReadLetter3, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadCryptPortrait
+    {
+        get => PlayerPrefs.GetInt(KeyStoryReadCryptPortrait, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryReadCryptPortrait, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadCryptMark
+    {
+        get => PlayerPrefs.GetInt(KeyStoryReadCryptMark, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryReadCryptMark, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReturningFromCrypt
+    {
+        get => PlayerPrefs.GetInt(KeyStoryReturningFromCrypt, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryReturningFromCrypt, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryMetMother
+    {
+        get => PlayerPrefs.GetInt(KeyStoryMetMother, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryMetMother, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryMetBoy
+    {
+        get => PlayerPrefs.GetInt(KeyStoryMetBoy, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryMetBoy, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StorySawFamilyDrawing
+    {
+        get => PlayerPrefs.GetInt(KeyStorySawDrawing, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStorySawDrawing, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryTalkedToGuard
+    {
+        get => PlayerPrefs.GetInt(KeyStoryTalkedGuard, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryTalkedGuard, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryUnlockedLibrary
+    {
+        get => PlayerPrefs.GetInt(KeyStoryUnlockedLibrary, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryUnlockedLibrary, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadLibPage1
+    {
+        get => PlayerPrefs.GetInt(KeyStoryLibPage1, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryLibPage1, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadLibPage2
+    {
+        get => PlayerPrefs.GetInt(KeyStoryLibPage2, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryLibPage2, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadLibPage3
+    {
+        get => PlayerPrefs.GetInt(KeyStoryLibPage3, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryLibPage3, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReadLibPage4
+    {
+        get => PlayerPrefs.GetInt(KeyStoryLibPage4, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryLibPage4, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryHasScholarMap => StoryReadLibPage4;
+    public static int StoryLibPagesCount =>
+        (StoryReadLibPage1 ? 1 : 0) + (StoryReadLibPage2 ? 1 : 0) + (StoryReadLibPage3 ? 1 : 0) + (StoryReadLibPage4 ? 1 : 0);
+    public static bool StoryEnteredShatter
+    {
+        get => PlayerPrefs.GetInt(KeyStoryEnteredShatter, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryEnteredShatter, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static bool StoryReturningFromLibrary
+    {
+        get => PlayerPrefs.GetInt(KeyStoryReturningFromLibrary, 0) == 1;
+        set { PlayerPrefs.SetInt(KeyStoryReturningFromLibrary, value ? 1 : 0); PlayerPrefs.Save(); }
+    }
+    public static int StoryKeyCount => (StoryHasKey1 ? 1 : 0) + (StoryHasKey2 ? 1 : 0);
+    public static int StoryPlacedKeyCount => (StoryPlacedKey1 ? 1 : 0) + (StoryPlacedKey2 ? 1 : 0);
 
     /// <summary>
     /// Marks that the player has started a fresh run from Round 1.
@@ -124,6 +236,24 @@ public static class GameSaveData
         PlayerPrefs.SetInt(KeyStoryReadLetter2, 0);
         PlayerPrefs.SetInt(KeyStoryReadTornPage, 0);
         PlayerPrefs.SetInt(KeyStoryReturningFromForest, 0);
+        PlayerPrefs.SetInt(KeyStoryHasKey2, 0);
+        PlayerPrefs.SetInt(KeyStoryHasClue2, 0);
+        PlayerPrefs.SetInt(KeyStoryPlacedKey2, 0);
+        PlayerPrefs.SetInt(KeyStoryReadLetter3, 0);
+        PlayerPrefs.SetInt(KeyStoryReadCryptPortrait, 0);
+        PlayerPrefs.SetInt(KeyStoryReadCryptMark, 0);
+        PlayerPrefs.SetInt(KeyStoryReturningFromCrypt, 0);
+        PlayerPrefs.SetInt(KeyStoryMetMother, 0);
+        PlayerPrefs.SetInt(KeyStoryMetBoy, 0);
+        PlayerPrefs.SetInt(KeyStorySawDrawing, 0);
+        PlayerPrefs.SetInt(KeyStoryTalkedGuard, 0);
+        PlayerPrefs.SetInt(KeyStoryUnlockedLibrary, 0);
+        PlayerPrefs.SetInt(KeyStoryLibPage1, 0);
+        PlayerPrefs.SetInt(KeyStoryLibPage2, 0);
+        PlayerPrefs.SetInt(KeyStoryLibPage3, 0);
+        PlayerPrefs.SetInt(KeyStoryLibPage4, 0);
+        PlayerPrefs.SetInt(KeyStoryEnteredShatter, 0);
+        PlayerPrefs.SetInt(KeyStoryReturningFromLibrary, 0);
         if (BestRound < 1) PlayerPrefs.SetInt(KeyBestRound, 1);
         PlayerPrefs.Save();
     }
@@ -256,6 +386,24 @@ public static class GameSaveData
         PlayerPrefs.DeleteKey(KeyStoryReadLetter2);
         PlayerPrefs.DeleteKey(KeyStoryReadTornPage);
         PlayerPrefs.DeleteKey(KeyStoryReturningFromForest);
+        PlayerPrefs.DeleteKey(KeyStoryHasKey2);
+        PlayerPrefs.DeleteKey(KeyStoryHasClue2);
+        PlayerPrefs.DeleteKey(KeyStoryPlacedKey2);
+        PlayerPrefs.DeleteKey(KeyStoryReadLetter3);
+        PlayerPrefs.DeleteKey(KeyStoryReadCryptPortrait);
+        PlayerPrefs.DeleteKey(KeyStoryReadCryptMark);
+        PlayerPrefs.DeleteKey(KeyStoryReturningFromCrypt);
+        PlayerPrefs.DeleteKey(KeyStoryMetMother);
+        PlayerPrefs.DeleteKey(KeyStoryMetBoy);
+        PlayerPrefs.DeleteKey(KeyStorySawDrawing);
+        PlayerPrefs.DeleteKey(KeyStoryTalkedGuard);
+        PlayerPrefs.DeleteKey(KeyStoryUnlockedLibrary);
+        PlayerPrefs.DeleteKey(KeyStoryLibPage1);
+        PlayerPrefs.DeleteKey(KeyStoryLibPage2);
+        PlayerPrefs.DeleteKey(KeyStoryLibPage3);
+        PlayerPrefs.DeleteKey(KeyStoryLibPage4);
+        PlayerPrefs.DeleteKey(KeyStoryEnteredShatter);
+        PlayerPrefs.DeleteKey(KeyStoryReturningFromLibrary);
         PlayerPrefs.DeleteKey(KeyBestRound);
         PlayerPrefs.DeleteKey(KeyBestKills);
         PlayerPrefs.Save();

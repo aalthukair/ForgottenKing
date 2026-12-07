@@ -310,8 +310,17 @@ public class StoryDialogueUI : MonoBehaviour
                 journalHintRoot.gameObject.SetActive(showHint);
             if (showHint && journalHintText != null)
             {
-                int keys = GameSaveData.StoryKeyCount;
-                journalHintText.text = $"[J] JOURNAL  •  KEYS {keys}/3";
+                string scName = SceneManager.GetActiveScene().name;
+                if (string.Equals(scName, "KingdomTown", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(scName, "ForbiddenLibrary", StringComparison.OrdinalIgnoreCase))
+                {
+                    journalHintText.text = $"[J] JOURNAL  •  PAGES {GameSaveData.StoryLibPagesCount}/4";
+                }
+                else
+                {
+                    int keys = GameSaveData.StoryKeyCount;
+                    journalHintText.text = $"[J] JOURNAL  •  KEYS {keys}/3";
+                }
             }
         }
 
@@ -609,38 +618,55 @@ public class StoryDialogueUI : MonoBehaviour
         if (journalKeysText == null) return;
 
         string k1 = GameSaveData.StoryHasKey1
-            ? (GameSaveData.StoryPlacedKey1 ? "[PLACED]  KEY I — THE DEAD FOREST" : "[CARRYING]  KEY I — THE DEAD FOREST (Place at Sealed Door)")
-            : "[MISSING]  KEY I — THE DEAD FOREST";
-        string k2 = "[SEALED]   KEY II — THE SUNKEN CRYPT";
-        string k3 = "[SEALED]   KEY III — THE EMBER SPIRE";
+            ? (GameSaveData.StoryPlacedKey1 ? "[PLACED]    KEY I — THE DEAD FOREST" : "[CARRYING]  KEY I — THE DEAD FOREST (Place at Sealed Door)")
+            : "[MISSING]   KEY I — THE DEAD FOREST";
+        string k2 = GameSaveData.StoryHasKey2
+            ? (GameSaveData.StoryPlacedKey2 ? "[PLACED]    KEY II — THE SUNKEN CRYPT" : "[CARRYING]  KEY II — THE SUNKEN CRYPT (Place at Sealed Door)")
+            : "[MISSING]   KEY II — THE SUNKEN CRYPT";
+        string k3 = "[SEALED]    KEY III — THE EMBER SPIRE";
         journalKeysText.text = $"{k1}\n{k2}\n{k3}";
 
+        string clues = "";
         if (GameSaveData.StoryHasClue1)
         {
-            journalCluesText.text =
-                "CLUE I — THE KING'S ORDER (Dead Forest):\n" +
-                "\"From your King: you need to go to the Upper World and bring some humans to charge my power.\"\n" +
-                "— The missing people did not vanish by chance. The King's servants take them to feed his power.";
+            clues += "CLUE I — THE KING'S ORDER (Dead Forest):\n" +
+                     "\"From your King: you need to go to the Upper World and bring some humans to charge my power.\"\n\n";
         }
-        else
+        if (GameSaveData.StoryHasClue2)
         {
-            journalCluesText.text = "No clues recovered yet.\nEnter Arena I (The Dead Forest) and clear all 5 levels to find Clue I and Key I.";
+            clues += "CLUE II — THE EMPTY TOMB (Sunken Crypt):\n" +
+                     "\"I feared death more than any enemy. So I called a sorcerer, and he gave me a life without end. Your blood is my blood, little prince.\"";
         }
+        if (string.IsNullOrEmpty(clues))
+        {
+            clues = "No clues recovered yet.\nExplore Arena I (The Dead Forest) and Arena II (The Sunken Crypt) to uncover the King's secrets.";
+        }
+        journalCluesText.text = clues.TrimEnd();
 
         string letters = "";
+        if (GameSaveData.StoryLibPagesCount > 0)
+        {
+            letters += $"FORBIDDEN LIBRARY JOURNAL ({GameSaveData.StoryLibPagesCount}/4): ";
+            if (GameSaveData.StoryReadLibPage4)
+                letters += "\"Whoever enters the shatter is forgotten by the world. I will go there.\" (Map Found)\n";
+            else
+                letters += "\"Families are breaking... behind the shatter lies darkness.\"\n";
+        }
         if (GameSaveData.StoryReadCaveLetter1)
         {
-            letters += "SCHOLAR'S LETTER I (The Shatter):\n" +
-                       "\"You cannot go back the way you came. Three doors hold three pieces of the truth, and three keys. Do not trust the voice in the dark.\"\n\n";
+            letters += "LETTER I: \"You cannot go back the way you came. Three doors hold three pieces of the truth, and three keys. Do not trust the voice in the dark.\"\n";
         }
         if (GameSaveData.StoryReadCaveLetter2)
         {
-            letters += "SCHOLAR'S LETTER II (After the Dead Forest):\n" +
-                       "\"Every person we lost was taken to feed him. I am going to the second door. Keep the keys safe. They are the only thing he fears.\"";
+            letters += "LETTER II: \"Every person we lost was taken to feed him. I am going to the second door. Keep the keys safe.\"\n";
+        }
+        if (GameSaveData.StoryReadCaveLetter3)
+        {
+            letters += "LETTER III: \"He cannot be killed... But what is made can be unmade. The answer is behind the last door. If I do not come back, finish it for me.\"";
         }
         if (string.IsNullOrEmpty(letters))
         {
-            letters = "Find the Scholar's letter pinned to the stone in the Cave Hub.";
+            letters = "Explore the Kingdom Palace and Forbidden Library to recover the Scholar's Journal.";
         }
         journalLettersText.text = letters.TrimEnd();
     }

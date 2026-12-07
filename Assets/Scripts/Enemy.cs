@@ -33,6 +33,10 @@ public class Enemy : MonoBehaviour, IDamageable
     [Range(0f, 1f)] public float knockbackResistance = 0.7f;
     [Tooltip("Seconds of hit-stun before acting again.")]
     public float hitStunTime = 0.25f;
+    [Tooltip("When true (used by Bosses), incoming hits deal full damage without cancelling an active swing or stunlocking the boss.")]
+    public bool hasHyperArmorDuringAttack = false;
+    [Tooltip("Multiplier for finishing difficulty applied to this enemy (1.0 = normal).")]
+    [Min(0.25f)] public float difficultyMultiplier = 1.0f;
     [Tooltip("Sideways shudder on being hit, in local units. Deliberately tiny.")]
     public float hitJoltAmount = 0.035f;
     [Tooltip("Shudder on a critical.")]
@@ -540,16 +544,20 @@ public class Enemy : MonoBehaviour, IDamageable
         }
 
         health -= info.amount;
-        stunTimer = hitStunTime;
-        attackTimer = 0f;
-        attackElapsed = 0f;
-        StopAttackPulse();
-        if (anim != null) anim.ResetTrigger(H_Attack);
-        if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+        bool poiseHeld = hasHyperArmorDuringAttack && IsAttacking && health > 0f;
+        if (!poiseHeld)
+        {
+            stunTimer = hitStunTime;
+            attackTimer = 0f;
+            attackElapsed = 0f;
+            StopAttackPulse();
+            if (anim != null) anim.ResetTrigger(H_Attack);
+            if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
+        }
 
         bool triggeredPush = pushDefense != null && pushDefense.ProcessHit(info, ref health);
 
-        // Face the blow, so a hit from behind turns the enemy around.
+        // Face the blow, so a hit from behind turns the enemy around (unless locked into a boss swing).
         int push = info.PushDirection(transform.position);
 
         // Impact reads from the contact point on the body, not the enemy's origin.
@@ -560,19 +568,25 @@ public class Enemy : MonoBehaviour, IDamageable
             bounds.center.z);
         GameFeel.HitAt(gameObject, contact, push, info.isCritical);
 
-        facing = -push;
-        ApplyFacing();
+        if (!poiseHeld)
+        {
+            facing = -push;
+            ApplyFacing();
+        }
 
         if (triggeredPush && pushDefense.clearEnemyStunOnPush)
         {
             stunTimer = 0f;
-            var v = rb.linearVelocity;
-            v.x = 0f;
-            rb.linearVelocity = v;
+            if (!poiseHeld)
+            {
+                var v = rb.linearVelocity;
+                v.x = 0f;
+                rb.linearVelocity = v;
+            }
             var pushReceiver = GetComponent<IEnemyPushReceiver>();
             if (pushReceiver != null) pushReceiver.OnDefensivePushTriggered();
         }
-        else
+        else if (!poiseHeld)
         {
             float force = info.knockback * (1f - knockbackResistance);
             var v = rb.linearVelocity;
@@ -591,7 +605,7 @@ public class Enemy : MonoBehaviour, IDamageable
         }
         else
         {
-            if (!triggeredPush && anim != null) anim.SetTrigger(H_Hit);
+            if (!triggeredPush && !poiseHeld && anim != null) anim.SetTrigger(H_Hit);
             if (audioFX != null) audioFX.PlayTakeHit();
         }
     }
@@ -668,6 +682,21 @@ public class Enemy : MonoBehaviour, IDamageable
         }
     }
 
+    /// <summary>
+    /// Uniformly scales this enemy (e.g. for Bosses) and refreshes <c>baseScaleX</c> so
+    /// <c>ApplyFacing()</c> preserves the scaled width instead of squashing back to prefab width.
+    /// </summary>
+    public void SetUniformScale(float scaleMultiplier)
+    {
+        if (scaleMultiplier <= 0.05f) return;
+        Vector3 s = transform.localScale;
+        float sign = s.x < 0f ? -1f : 1f;
+        float magX = Mathf.Abs(s.x) * scaleMultiplier;
+        transform.localScale = new Vector3(sign * magX, s.y * scaleMultiplier, s.z * scaleMultiplier);
+        baseScaleX = magX;
+        ApplyFacing();
+    }
+
     /// <summary>Scales this enemy's health and attack damage for higher rounds.</summary>
     public void ApplyRoundScaling(float healthMultiplier, float damageMultiplier)
     {
@@ -680,6 +709,54 @@ public class Enemy : MonoBehaviour, IDamageable
         {
             attack1Damage *= damageMultiplier;
             attack2Damage *= damageMultiplier;
+        }
+    }
+
+    /// <summary>
+    /// Applies the finishing-difficulty parameter across HP, damage, hit-stun resistance,
+    /// attack/chase cadence, and defensive combo-break resilience.
+    /// </summary>
+    public void ApplyDifficultyTuning(float difficulty)
+    {
+        float d = Mathf.Clamp(difficulty, 0.25f, 4.0f);
+        difficultyMultiplier = d;
+
+        float hpMult = GameSettings.ComputeDifficultyHealthMult(d);
+        float dmgMult = GameSettings.ComputeDifficultyDamageMult(d);
+        float aggro = GameSettings.ComputeDifficultyAggressionMult(d);
+
+        ApplyRoundScaling(hpMult, dmgMult);
+
+        // Harder enemies recover faster from hit-stun and hold poise better
+        hitStunTime = Mathf.Clamp(hitStunTime / Mathf.Sqrt(aggro), 0.06f, 0.45f);
+        if (d > 1.05f)
+        {
+            knockbackResistance = Mathf.Clamp01(knockbackResistance + (d - 1f) * 0.08f);
+        }
+
+        // Tune movement & attack cadence on whichever AI script drives this enemy
+        var ai = GetComponent<EnemyAI>();
+        if (ai != null)
+        {
+            ai.attack1Cooldown = Mathf.Clamp(ai.attack1Cooldown / aggro, 0.35f, 2.2f);
+            ai.attack2Cooldown = Mathf.Clamp(ai.attack2Cooldown / aggro, 0.55f, 2.6f);
+            ai.dashCooldown = Mathf.Clamp(ai.dashCooldown / aggro, 0.65f, 2.8f);
+            ai.walkSpeed *= Mathf.Lerp(0.88f, 1.24f, Mathf.InverseLerp(0.5f, 3.0f, d));
+        }
+
+        var push = GetComponent<EnemyPush>();
+        if (push != null)
+        {
+            if (d >= 1.6f)
+            {
+                push.maxLethalSaves = Mathf.Max(push.maxLethalSaves, 2);
+                push.hitsBeforePush = Mathf.Max(1, push.hitsBeforePush);
+            }
+            else if (d <= 0.7f)
+            {
+                push.maxLethalSaves = 0;
+                push.hitsBeforePush = Mathf.Max(3, push.hitsBeforePush);
+            }
         }
     }
 
