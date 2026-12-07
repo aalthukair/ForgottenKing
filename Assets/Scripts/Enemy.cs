@@ -24,6 +24,8 @@ public class Enemy : MonoBehaviour, IDamageable
     public Element element = Element.Shadow;
     [Tooltip("How much this one kill contributes toward unlocking the element's ability.")]
     public int elementValue = 1;
+    [Tooltip("Signature enemy ability stolen when this corpse is absorbed. Leave None to auto-detect from enemy type.")]
+    public EnemyAbilityType abilityOverride = EnemyAbilityType.None;
 
     [Header("Stats")]
     public float maxHealth = 30f;
@@ -51,6 +53,16 @@ public class Enemy : MonoBehaviour, IDamageable
     public float absorbWindow = 6f;
     [Tooltip("Seconds the death animation plays before the absorb window starts counting.")]
     public float deathAnimTime = 0.6f;
+    [Tooltip("Extra downward acceleration applied while a dead enemy falls, matching gameplay gravity.")]
+    public float deathExtraGravity = 22f;
+    [Tooltip("Maximum downward fall speed for a falling corpse.")]
+    public float maxDeathFallSpeed = 28f;
+    [Tooltip("Layers counted as solid ground for corpse landing checks (Ground=6, Wall=7 -> 192).")]
+    public LayerMask deathGroundMask = 192;
+    [Tooltip("When enabled (e.g. flying enemies like Bat), play Fall while dropping and trigger Death on ground impact.")]
+    public bool deferDeathAnimUntilGrounded = false;
+    [Tooltip("Safety fallback seconds before triggering Death animation if a deferred falling corpse never touches ground.")]
+    public float maxDeferredFallTime = 1.5f;
 
     [Header("Weapon")]
     [Tooltip("Hitbox used by this enemy's attacks. Toggled by the attack animations.")]
@@ -127,6 +139,12 @@ public class Enemy : MonoBehaviour, IDamageable
     float attackTimer;
     float attackElapsed;
     float deadTimer;
+    float deathFallTimer;
+    float lastCorpseVelY;
+    bool deathLanded;
+    bool deathAnimTriggered;
+    bool corpseLandedNotified;
+    readonly RaycastHit[] deathGroundHits = new RaycastHit[8];
     float baseScaleX = 1f;
     int facing = -1;              // soldiers are authored facing right; -1 looks left
     float[] attackDurations;
@@ -136,10 +154,14 @@ public class Enemy : MonoBehaviour, IDamageable
     static readonly int H_Attack      = Animator.StringToHash("AttackTrigger");
     static readonly int H_AttackIndex = Animator.StringToHash("AttackIndex");
     static readonly int H_IsDead      = Animator.StringToHash("IsDead");
+    static readonly int H_Grounded    = Animator.StringToHash("Grounded");
+    static readonly int H_VelY        = Animator.StringToHash("VelY");
     static readonly int H_StateAttack1 = Animator.StringToHash("Attack1");
     static readonly int H_StateAttack2 = Animator.StringToHash("Attack2");
+    static readonly int H_StateFall    = Animator.StringToHash("Fall");
 
     public event Action<Enemy> Died;
+    public event Action<Enemy> CorpseLanded;
     public static event Action<Enemy> OnAnyEnemyDied;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -169,7 +191,8 @@ public class Enemy : MonoBehaviour, IDamageable
     }
 
     /// <summary>True while the corpse can still be absorbed.</summary>
-    public bool CanAbsorb => dead && deadTimer >= deathAnimTime && deadTimer < deathAnimTime + absorbWindow;
+    public bool CanAbsorb => dead && deathAnimTriggered && deadTimer >= deathAnimTime && deadTimer < deathAnimTime + absorbWindow;
+    public bool HasCorpseLanded => deathLanded;
     public float AbsorbTimeRemaining => Mathf.Max(0f, deathAnimTime + absorbWindow - deadTimer);
     public bool IsStunned => stunTimer > 0f;
     public bool IsAttacking => !dead && !IsStunned && attackTimer > 0f && IsInAttackAnimationState();
@@ -243,14 +266,31 @@ public class Enemy : MonoBehaviour, IDamageable
 
         if (dead)
         {
+            if (!deathAnimTriggered)
+            {
+                deathFallTimer += Time.deltaTime;
+                if (anim != null && anim.runtimeAnimatorController != null)
+                {
+                    anim.SetBool(H_Grounded, false);
+                    anim.SetFloat(H_VelY, rb != null ? Mathf.Min(-1f, rb.linearVelocity.y) : -5f);
+                }
+                if (deathFallTimer >= Mathf.Max(0.25f, maxDeferredFallTime))
+                {
+                    TriggerDeathAnimation();
+                    NotifyCorpseLanded(false);
+                }
+                return;
+            }
+
             deadTimer += Time.deltaTime;
 
             // Drain to dust across the absorb window, so the body visibly decays and you
             // can read how long is left to absorb it.
+            Color corpseColor = CorpseElementColor;
             float decayProgress = Mathf.Clamp01((deadTimer - deathAnimTime) / Mathf.Max(absorbWindow, 0.01f));
             if (flash != null)
             {
-                flash.SetDeath(decayProgress, ElementColors.Of(element), corpseGlowIntensity);
+                flash.SetDeath(decayProgress, corpseColor, corpseGlowIntensity);
                 if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
             }
             else if (deadTimer >= deathAnimTime + absorbWindow) Disappear();
@@ -266,7 +306,7 @@ public class Enemy : MonoBehaviour, IDamageable
                     moteTimer = Mathf.Lerp(moteIntervalEnd, moteIntervalStart, remaining);
                     var b = box != null ? box.bounds : new Bounds(transform.position, Vector3.one);
                     FXKit.SoulMote(new Vector3(b.center.x, b.min.y + b.size.y * 0.25f, transform.position.z),
-                                   ElementColors.Of(element), remaining);
+                                   corpseColor, remaining);
                 }
             }
             return;
@@ -339,12 +379,36 @@ public class Enemy : MonoBehaviour, IDamageable
     {
         if (dead)
         {
-            // Bleed the corpse's slide so it settles where it lands rather than skating.
+            // Keep dead bodies falling crisply under gameplay gravity, landing cleanly on
+            // platforms/floors, and bleeding off horizontal slide so they settle where they land.
             if (rb != null && !rb.isKinematic)
             {
+                UpdateDeadPlatformPassThrough();
+                bool groundedNow = CheckCorpseGrounded();
+
+                if (!groundedNow && deathExtraGravity > 0f)
+                {
+                    rb.AddForce(Vector3.down * deathExtraGravity, ForceMode.Acceleration);
+                }
+
                 var dv = rb.linearVelocity;
-                dv.x = Mathf.MoveTowards(dv.x, 0f, groundDamping * 1.5f * Time.fixedDeltaTime);
+                if (!groundedNow && dv.y < lastCorpseVelY)
+                {
+                    lastCorpseVelY = dv.y;
+                }
+
+                float dampRate = groundedNow ? groundDamping * 1.5f : groundDamping * 0.35f;
+                dv.x = Mathf.MoveTowards(dv.x, 0f, dampRate * Time.fixedDeltaTime);
+                if (maxDeathFallSpeed > 0f && dv.y < -maxDeathFallSpeed)
+                {
+                    dv.y = -maxDeathFallSpeed;
+                }
                 rb.linearVelocity = dv;
+
+                if (!deathLanded && groundedNow && dv.y <= 0.5f)
+                {
+                    OnCorpseLanded();
+                }
             }
             return;
         }
@@ -353,6 +417,85 @@ public class Enemy : MonoBehaviour, IDamageable
         var v = rb.linearVelocity;
         v.x = Mathf.MoveTowards(v.x, 0f, groundDamping * Time.fixedDeltaTime);
         rb.linearVelocity = v;
+    }
+
+    void UpdateDeadPlatformPassThrough()
+    {
+        if (box == null || !box.enabled || rb == null) return;
+        float vy = rb.linearVelocity.y;
+        for (int i = 0; i < OneWayPlatform.ActivePlatforms.Count; i++)
+        {
+            var p = OneWayPlatform.ActivePlatforms[i];
+            if (p != null) p.UpdatePassThrough(box, vy, false);
+        }
+    }
+
+    bool CheckCorpseGrounded()
+    {
+        if (box == null || !box.enabled) return false;
+
+        Bounds b = box.bounds;
+        Vector3 halfExtents = new Vector3(
+            Mathf.Max(0.05f, b.extents.x * 0.85f),
+            0.05f,
+            Mathf.Max(0.05f, b.extents.z * 0.5f));
+        const float castLift = 0.10f;
+        const float checkDist = 0.14f;
+        Vector3 origin = new Vector3(b.center.x, b.min.y + castLift, b.center.z);
+
+        int hitCount = Physics.BoxCastNonAlloc(
+            origin, halfExtents, Vector3.down, deathGroundHits,
+            Quaternion.identity, castLift + checkDist, deathGroundMask, QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < hitCount; i++)
+        {
+            RaycastHit hit = deathGroundHits[i];
+            if (hit.collider == null || hit.collider == box) continue;
+            if (Physics.GetIgnoreCollision(box, hit.collider)) continue;
+            if (hit.normal.y < 0.5f) continue;
+            return true;
+        }
+        return false;
+    }
+
+    void OnCorpseLanded()
+    {
+        deathLanded = true;
+        if (!deathAnimTriggered)
+        {
+            TriggerDeathAnimation();
+        }
+        NotifyCorpseLanded(true);
+    }
+
+    void TriggerDeathAnimation()
+    {
+        deathAnimTriggered = true;
+        if (anim != null && anim.runtimeAnimatorController != null)
+        {
+            anim.ResetTrigger(H_Hit);
+            anim.ResetTrigger(H_Attack);
+            anim.SetBool(H_Grounded, true);
+            anim.SetFloat(H_VelY, 0f);
+            anim.SetBool(H_IsDead, true);
+        }
+    }
+
+    void NotifyCorpseLanded(bool spawnPuff)
+    {
+        if (corpseLandedNotified) return;
+        corpseLandedNotified = true;
+
+        if (spawnPuff && Application.isPlaying)
+        {
+            float impactSpeed = Mathf.Max(6f, Mathf.Abs(lastCorpseVelY));
+            Vector3 feet = box != null
+                ? new Vector3(box.bounds.center.x, box.bounds.min.y, transform.position.z)
+                : transform.position;
+            FXKit.LandPuff(feet, impactSpeed);
+        }
+
+        CorpseLanded?.Invoke(this);
     }
 
     /// <summary>Flag this enemy for a critical. Set during a time warp, spent on the next blow.</summary>
@@ -458,6 +601,10 @@ public class Enemy : MonoBehaviour, IDamageable
         dead = true;
         IsUntargetable = false;
         deadTimer = 0f;
+        deathFallTimer = 0f;
+        deathLanded = false;
+        deathAnimTriggered = false;
+        corpseLandedNotified = false;
         attackTimer = 0f;
         StopAttackPulse();
         health = 0f;
@@ -466,7 +613,6 @@ public class Enemy : MonoBehaviour, IDamageable
         GameFeel.Hitstop(0.07f);
         //FXKit.DeathDust(box != null ? box.bounds.center : transform.position, box != null ? Mathf.Max(0.6f, box.bounds.size.y / 3.5f) : 1f);
         FXKit.DeathSplatter(box != null ? box.bounds.center : transform.position);
-        if (anim != null) anim.SetBool(H_IsDead, true);
         if (audioFX != null) audioFX.PlayDeath();
         if (attackHitbox != null) attackHitbox.gameObject.SetActive(false);
 
@@ -477,14 +623,48 @@ public class Enemy : MonoBehaviour, IDamageable
         {
             rb.isKinematic = false;
             rb.useGravity = true;
-            // Keep a little of the death blow's momentum, then let gravity take it.
-            rb.linearVelocity = new Vector3(rb.linearVelocity.x * 0.35f, rb.linearVelocity.y, 0f);
+            rb.WakeUp();
+            // Keep a little of the death blow's horizontal momentum and cap any upward
+            // carry so mid-air kills arc cleanly down instead of floating upward.
+            float currentVy = rb.linearVelocity.y;
+            float deathVy = currentVy > 0f ? Mathf.Min(currentVy * 0.25f, 2.5f) : currentVy;
+            if (deferDeathAnimUntilGrounded)
+            {
+                deathVy = Mathf.Min(deathVy, -1.5f);
+            }
+            rb.linearVelocity = new Vector3(rb.linearVelocity.x * 0.35f, deathVy, 0f);
+            lastCorpseVelY = deathVy;
         }
+
+        deathLanded = CheckCorpseGrounded();
+        if (deferDeathAnimUntilGrounded && !deathLanded)
+        {
+            if (anim != null && anim.runtimeAnimatorController != null)
+            {
+                anim.ResetTrigger(H_Hit);
+                anim.ResetTrigger(H_Attack);
+                anim.SetBool(H_Grounded, false);
+                anim.SetFloat(H_VelY, Mathf.Min(-1f, lastCorpseVelY));
+                if (anim.HasState(0, H_StateFall))
+                {
+                    anim.Play(H_StateFall, 0, 0f);
+                }
+            }
+        }
+        else
+        {
+            TriggerDeathAnimation();
+        }
+
         if (Application.isPlaying)
         {
             EnemyFlankCoordinator.Instance?.OnEnemyKilled(this);
             Died?.Invoke(this);
             OnAnyEnemyDied?.Invoke(this);
+            if (deathLanded)
+            {
+                NotifyCorpseLanded(false);
+            }
         }
     }
 
@@ -509,12 +689,47 @@ public class Enemy : MonoBehaviour, IDamageable
         gameObject.SetActive(false);
     }
 
+    /// <summary>Resolves which stolen enemy signature ability this enemy grants upon absorption.</summary>
+    public EnemyAbilityType ResolveAbilityType()
+    {
+        if (abilityOverride != EnemyAbilityType.None) return abilityOverride;
+        if (GetComponent<BatAI>() != null) return EnemyAbilityType.BatFlightSwoop;
+        if (GetComponent<RatAI>() != null) return EnemyAbilityType.RatBurrowAmbush;
+
+        var ai = GetComponent<EnemyAI>();
+        if (ai != null && ai.mainAttackIsJumpOnPlayer) return EnemyAbilityType.SlimeLeapSlam;
+
+        string lower = string.IsNullOrEmpty(enemyName) ? gameObject.name.ToLowerInvariant() : enemyName.ToLowerInvariant();
+        if (lower.Contains("bat")) return EnemyAbilityType.BatFlightSwoop;
+        if (lower.Contains("rat")) return EnemyAbilityType.RatBurrowAmbush;
+        if (lower.Contains("slime")) return EnemyAbilityType.SlimeLeapSlam;
+        return EnemyAbilityType.SoldierDashSlash;
+    }
+
+    /// <summary>Colour used for this corpse's glow, motes, and siphon stream so players recognize the power.</summary>
+    public Color CorpseElementColor
+    {
+        get
+        {
+            EnemyAbilityType ability = ResolveAbilityType();
+            return ability != EnemyAbilityType.None ? EnemyAbilityCatalog.ColorOf(ability) : ElementColors.Of(element);
+        }
+    }
+
     /// <summary>Consume this body. Returns the element granted, or None if too late.</summary>
     public Element Absorb(out int value)
     {
+        return Absorb(out value, out _);
+    }
+
+    /// <summary>Consume this body. Returns both the element and the stolen enemy signature ability.</summary>
+    public Element Absorb(out int value, out EnemyAbilityType grantedAbility)
+    {
         value = 0;
+        grantedAbility = EnemyAbilityType.None;
         if (!CanAbsorb) return Element.None;
         value = elementValue;
+        grantedAbility = ResolveAbilityType();
         var e = element;
         Disappear();
         return e;

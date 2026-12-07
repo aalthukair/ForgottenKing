@@ -88,7 +88,9 @@ public class BatAI : MonoBehaviour, IEnemyPushReceiver
 
     Collider arenaFloorCollider;
     readonly HashSet<Collider> ignoredPlatformColliders = new HashSet<Collider>();
+    readonly List<Collider> restoredPlatformBuffer = new List<Collider>();
     bool deathCollisionsRestored;
+    bool corpseColliderAdjusted;
     float platformScanTimer;
     float stateTimer;
     float attackCooldownTimer;
@@ -108,6 +110,14 @@ public class BatAI : MonoBehaviour, IEnemyPushReceiver
         box = GetComponent<BoxCollider>();
         anim = GetComponentInChildren<Animator>();
         bobSeed = Random.Range(0f, Mathf.PI * 2f);
+
+        if (enemy != null)
+        {
+            enemy.deferDeathAnimUntilGrounded = true;
+            enemy.deathGroundMask = groundMask;
+            enemy.Died += OnEnemyDied;
+            enemy.CorpseLanded += OnCorpseLanded;
+        }
 
         if (rb != null)
         {
@@ -142,6 +152,48 @@ public class BatAI : MonoBehaviour, IEnemyPushReceiver
     void OnDisable()
     {
         ActiveBats.Remove(this);
+    }
+
+    void OnDestroy()
+    {
+        if (enemy != null)
+        {
+            enemy.Died -= OnEnemyDied;
+            enemy.CorpseLanded -= OnCorpseLanded;
+        }
+    }
+
+    void OnEnemyDied(Enemy deadEnemy)
+    {
+        if (rb != null)
+        {
+            rb.useGravity = true;
+        }
+        if (!deathCollisionsRestored)
+        {
+            RestorePlatformCollisionsForCorpse();
+        }
+    }
+
+    void OnCorpseLanded(Enemy deadEnemy)
+    {
+        if (corpseColliderAdjusted || box == null) return;
+        corpseColliderAdjusted = true;
+
+        // Align the collider bottom with the flat death.png sprite (local Y = -0.115)
+        // so the splatted Bat corpse settles flush on the floor instead of hovering above it.
+        const float targetLocalMinY = -0.115f;
+        float currentMinY = box.center.y - box.size.y * 0.5f;
+        if (currentMinY < targetLocalMinY - 0.005f)
+        {
+            float newSizeY = Mathf.Max(0.16f, box.size.y - (targetLocalMinY - currentMinY));
+            box.size = new Vector3(box.size.x, newSizeY, box.size.z);
+            box.center = new Vector3(box.center.x, targetLocalMinY + newSizeY * 0.5f, box.center.z);
+            if (rb != null && !rb.isKinematic)
+            {
+                rb.WakeUp();
+            }
+        }
     }
 
     void Start()
@@ -270,25 +322,31 @@ public class BatAI : MonoBehaviour, IEnemyPushReceiver
     {
         if (box == null) return;
         Bounds batBounds = box.bounds;
-        bool allRestored = true;
+        restoredPlatformBuffer.Clear();
 
         foreach (Collider col in ignoredPlatformColliders)
         {
-            if (col == null) continue;
+            if (col == null)
+            {
+                restoredPlatformBuffer.Add(col);
+                continue;
+            }
             // Re-enable collision once the corpse is above or clear of the platform so it lands cleanly
             if (!col.bounds.Intersects(batBounds) || batBounds.min.y >= col.bounds.max.y - 0.15f)
             {
                 Physics.IgnoreCollision(box, col, false);
-            }
-            else
-            {
-                allRestored = false;
+                restoredPlatformBuffer.Add(col);
             }
         }
 
-        if (allRestored)
+        for (int i = 0; i < restoredPlatformBuffer.Count; i++)
         {
-            ignoredPlatformColliders.Clear();
+            ignoredPlatformColliders.Remove(restoredPlatformBuffer[i]);
+        }
+        restoredPlatformBuffer.Clear();
+
+        if (ignoredPlatformColliders.Count == 0)
+        {
             deathCollisionsRestored = true;
         }
     }

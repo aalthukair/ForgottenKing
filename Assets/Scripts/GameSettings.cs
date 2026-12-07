@@ -16,7 +16,8 @@ public enum GameAction
     TimeWarp = 6,
     Absorb = 7,
     ElementWheel = 8,
-    Pause = 9
+    Pause = 9,
+    UseAbility = 10
 }
 
 /// <summary>Preferred input prompt / device selection in Settings.</summary>
@@ -234,6 +235,7 @@ public static class GameSettings
         GameAction.TimeWarp,
         GameAction.Absorb,
         GameAction.ElementWheel,
+        GameAction.UseAbility,
         GameAction.Pause
     };
 
@@ -421,6 +423,7 @@ public static class GameSettings
             case GameAction.TimeWarp:     return KeyboardMouseBinding.FromMouse(MouseButtonBinding.Right);
             case GameAction.Absorb:       return KeyboardMouseBinding.FromKey(Key.E);
             case GameAction.ElementWheel: return KeyboardMouseBinding.FromKey(Key.F);
+            case GameAction.UseAbility:   return KeyboardMouseBinding.FromKey(Key.Q);
             case GameAction.Pause:        return KeyboardMouseBinding.FromKey(Key.Escape);
             default:                      return KeyboardMouseBinding.FromKey(Key.None);
         }
@@ -439,6 +442,7 @@ public static class GameSettings
             case GameAction.TimeWarp:     return GamepadControlBinding.LeftTrigger;
             case GameAction.Absorb:       return GamepadControlBinding.ButtonNorth;
             case GameAction.ElementWheel: return GamepadControlBinding.LeftShoulder;
+            case GameAction.UseAbility:   return GamepadControlBinding.RightTrigger;
             case GameAction.Pause:        return GamepadControlBinding.Start;
             default:                      return GamepadControlBinding.ButtonSouth;
         }
@@ -485,8 +489,9 @@ public static class GameSettings
             case GameAction.Crouch:       return "Crouch / Slide";
             case GameAction.Attack:       return "Attack / Warp Strike";
             case GameAction.TimeWarp:     return "Time Warp (Hold)";
-            case GameAction.Absorb:       return "Absorb Element (Hold)";
-            case GameAction.ElementWheel: return "Element Wheel (Hold)";
+            case GameAction.Absorb:       return "Absorb Power (Hold)";
+            case GameAction.ElementWheel: return "Ability Wheel (Hold)";
+            case GameAction.UseAbility:   return "Use Stolen Ability";
             case GameAction.Pause:        return "Pause Menu";
             default:                      return action.ToString();
         }

@@ -59,6 +59,7 @@ public class TimeWarp : MonoBehaviour
     public bool executing;
 
     PlayerController controller;
+    PlayerAbilities abilities;
     PlayerAudio audioFX;
     Rigidbody rb;
     BoxCollider box;
@@ -88,6 +89,7 @@ public class TimeWarp : MonoBehaviour
     void Awake()
     {
         controller = GetComponent<PlayerController>();
+        abilities = GetComponent<PlayerAbilities>();
         audioFX = GetComponent<PlayerAudio>();
         rb = GetComponent<Rigidbody>();
         box = GetComponent<BoxCollider>();
@@ -117,10 +119,13 @@ public class TimeWarp : MonoBehaviour
             return;
         }
 
+        if (abilities == null) abilities = GetComponent<PlayerAbilities>();
+        bool abilityBusy = abilities != null && abilities.IsAbilityActive;
+
         bool held = debugHoldWarp || GameSettings.IsPressed(GameAction.TimeWarp);
         if (!held) requireRightClickRelease = false;
 
-        bool wantSlow = held && !requireRightClickRelease && !executing && charge > 0f && !IsPlayerDead();
+        bool wantSlow = held && !requireRightClickRelease && !executing && !abilityBusy && !ElementWheel.AnyWheelOpen && charge > 0f && !IsPlayerDead();
 
         if (wantSlow && !slowing) EnterSlow();
         else if (!wantSlow && slowing) ExitSlow(false);

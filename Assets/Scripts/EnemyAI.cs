@@ -763,7 +763,7 @@ public class EnemyAI : MonoBehaviour, IEnemyPushReceiver
         if (attack2CooldownTimer > 0f) attack2CooldownTimer -= Time.deltaTime;
         if (platformDropCooldownTimer > 0f) platformDropCooldownTimer -= Time.deltaTime;
 
-        if (anim != null)
+        if (anim != null && (enemy == null || !enemy.IsDead))
         {
             bool animGrounded = grounded || (ungroundedTimer < airborneAnimGrace && rb.linearVelocity.y <= 1.0f);
             anim.SetBool(H_Grounded, animGrounded);

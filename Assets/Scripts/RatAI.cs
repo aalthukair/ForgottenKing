@@ -209,7 +209,7 @@ public class RatAI : MonoBehaviour, IEnemyPushReceiver
         if (jumpCooldownTimer > 0f) jumpCooldownTimer -= Time.deltaTime;
         if (dropCooldownTimer > 0f) dropCooldownTimer -= Time.deltaTime;
 
-        if (anim != null && !IsBurrowed)
+        if (anim != null && !IsBurrowed && (enemy == null || !enemy.IsDead))
         {
             bool animGrounded = grounded || (ungroundedTimer < airborneAnimGrace && rb.linearVelocity.y <= 1.0f);
             anim.SetBool(H_Grounded, animGrounded);

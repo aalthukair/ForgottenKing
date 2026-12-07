@@ -1,0 +1,42 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 697aa1ef62e5c4fe09012a7dda432b0c, type: 3}
+  m_Name: WoodsPlatformPalette
+  m_EditorClassIdentifier: Assembly-CSharp::WoodsPlatformPalette
+  floatingLeft: {fileID: 11400000, guid: 53acc36a9e4920b41975dd31e092b62a, type: 2}
+  floatingMiddle:
+  - {fileID: 11400000, guid: bfdfe9e169b2ab046845254e1bc615c9, type: 2}
+  - {fileID: 11400000, guid: 6db9757d4de818d4c82ea239822b40b7, type: 2}
+  - {fileID: 11400000, guid: 75abc7e4d64066d43817c8e608472486, type: 2}
+  floatingRight: {fileID: 11400000, guid: 1837ddfc38e26874c8fbf33413a4fe28, type: 2}
+  floatingSingle: {fileID: 11400000, guid: 71fa0f766d9658f41bdc53c39b9d6f21, type: 2}
+  groundTopLeft: {fileID: 11400000, guid: 9a2c4bd459586f145acf8cedccb4af24, type: 2}
+  groundTopMiddle:
+  - {fileID: 11400000, guid: e6b464b9871f4f545a44bd438bd57e12, type: 2}
+  - {fileID: 11400000, guid: 9418a91d3bc5ad3449c31778c048790f, type: 2}
+  - {fileID: 11400000, guid: 85fa7f3358060554e8cded7c88e2d920, type: 2}
+  - {fileID: 11400000, guid: 3177598e71e6e6d4d884518d3f0eeb2e, type: 2}
+  groundTopAccent: {fileID: 11400000, guid: 922baf4a166a73d4ab3600ffe6c863ac, type: 2}
+  groundTopRight: {fileID: 11400000, guid: 4c5fe05048939be41b6d4df2062808b3, type: 2}
+  groundLeftEdge: {fileID: 11400000, guid: d2c81206cf6c6604980b14a9d0e763cd, type: 2}
+  groundFill: {fileID: 11400000, guid: 5441669cb4f05af4d982b009bc284d13, type: 2}
+  groundRightEdge: {fileID: 11400000, guid: 8def8cfde5111094ea46b150be16f999, type: 2}
+  groundBottomLeft: {fileID: 11400000, guid: 0d9ea76dc1b9df846b2dcb5ab1a61994, type: 2}
+  groundBottomMiddle: {fileID: 11400000, guid: 86aa9696dab2d674e95b2cb55e369b40, type: 2}
+  groundBottomRight: {fileID: 11400000, guid: 31ce9cdfaa5d91b40bf4d34d4969f6fe, type: 2}
+  leftWallInner: {fileID: 11400000, guid: 0093f13f48b3cd24dad4ba4d67cd8409, type: 2}
+  rightWallInner: {fileID: 11400000, guid: 307b4843ef75d8e4b9f780ac1450fc82, type: 2}
+  thinWallColumn: {fileID: 11400000, guid: 18b9aafa1f6d69f4fba252f4f7537fc1, type: 2}
+  solidEarthFill: {fileID: 11400000, guid: 8d6f378663f1a7448962dcdd727a4944, type: 2}
+  ceilingLeft: {fileID: 11400000, guid: 918b83baafdb8df4fb83a2a397fdfb9a, type: 2}
+  ceilingMiddle: {fileID: 11400000, guid: a02a258e348d44447be48e199d885db9, type: 2}
+  ceilingRight: {fileID: 11400000, guid: c6a266e3ea92b6d4696006347a1c16ad, type: 2}

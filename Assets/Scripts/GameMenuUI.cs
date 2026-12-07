@@ -46,7 +46,8 @@ public class GameMenuUI : MonoBehaviour
         MainMenu,
         Retry,
         NewGame,
-        ContinueGame
+        ContinueGame,
+        SceneTransition
     }
 
     public static GameMenuUI Instance { get; private set; }
@@ -61,7 +62,37 @@ public class GameMenuUI : MonoBehaviour
     /// </summary>
     public static bool IsGameplayBlocked =>
         (Instance != null && (Instance.CurrentView != MenuView.None || Instance.rebindActive))
+        || StoryDialogueUI.IsModalOpen
         || Time.unscaledTime < gameplayUnblockTime;
+
+    /// <summary>
+    /// Transitions cleanly to another gameplay scene (e.g. CaveHub &lt;-&gt; DeadForest),
+    /// preserving HP, stolen enemy abilities, and story progress while skipping the Main Menu.
+    /// </summary>
+    public static void TransitionToScene(string sceneName, bool preservePlayerState = true)
+    {
+        if (string.IsNullOrEmpty(sceneName)) return;
+
+        if (preservePlayerState)
+        {
+            var combat = UnityEngine.Object.FindAnyObjectByType<PlayerCombat>();
+            var absorber = UnityEngine.Object.FindAnyObjectByType<ElementAbsorber>();
+            var spawner = SpawnController.Instance ?? UnityEngine.Object.FindAnyObjectByType<SpawnController>();
+            float hp = combat != null ? combat.health : -1f;
+            int round = spawner != null ? Mathf.Max(1, spawner.CurrentRound) : GameSaveData.SavedRound;
+            int kills = spawner != null ? spawner.TotalKills : GameSaveData.SavedTotalKills;
+            GameSaveData.SaveProgress(round, kills, hp, absorber);
+        }
+
+        GameSaveData.SavedSceneName = sceneName;
+        pendingLaunchMode = LaunchMode.SceneTransition;
+        if (TimeController.Instance != null)
+            TimeController.Instance.ResetForSceneTransition();
+        else
+            Time.timeScale = 1f;
+
+        SceneManager.LoadScene(sceneName);
+    }
 
     /// <summary>True while SpawnController should wait for GameMenuUI to start/continue the run.</summary>
     public static bool ShouldHoldInitialSpawn =>
@@ -113,12 +144,15 @@ public class GameMenuUI : MonoBehaviour
             return;
         }
 
-        // Attach automatically in the Arena scene or any gameplay scene containing SpawnController.
+        // Attach automatically in the Arena, Cave Hub, Dead Forest, or any scene with a Player/SpawnController.
         var activeScene = SceneManager.GetActiveScene();
         bool isArena = activeScene.IsValid() &&
-                       string.Equals(activeScene.name, "Arena", StringComparison.OrdinalIgnoreCase);
+                       (string.Equals(activeScene.name, "Arena", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeScene.name, "CaveHub", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(activeScene.name, "DeadForest", StringComparison.OrdinalIgnoreCase));
         bool hasSpawner = UnityEngine.Object.FindAnyObjectByType<SpawnController>() != null;
-        if (!isArena && !hasSpawner) return;
+        bool hasPlayer = UnityEngine.Object.FindAnyObjectByType<PlayerController>() != null;
+        if (!isArena && !hasSpawner && !hasPlayer) return;
 
         var go = new GameObject("GameMenuUI");
         go.AddComponent<GameMenuUI>();
@@ -362,7 +396,18 @@ public class GameMenuUI : MonoBehaviour
         if (deferredLaunchPending)
         {
             deferredLaunchPending = false;
-            StartRunFromFreshScene(continueSaved: activeLaunchMode == LaunchMode.ContinueGame);
+            if (activeLaunchMode == LaunchMode.SceneTransition)
+            {
+                StartSceneTransitionRun();
+            }
+            else if (activeLaunchMode == LaunchMode.Retry)
+            {
+                StartRetryRun();
+            }
+            else
+            {
+                StartRunFromFreshScene(continueSaved: activeLaunchMode == LaunchMode.ContinueGame);
+            }
         }
 
         // Sync HUD / RoundUI visibility once all Start() hooks (including RoundUI creation) run.
@@ -412,9 +457,46 @@ public class GameMenuUI : MonoBehaviour
         }
     }
 
+    void StartSceneTransitionRun()
+    {
+        CacheSceneReferences();
+        GameSaveData.RestoreElements(playerAbsorber);
+        if (playerCombat != null)
+        {
+            float savedHp = GameSaveData.SavedHealth;
+            playerCombat.SetHealth(savedHp > 0f ? Mathf.Min(playerCombat.maxHealth, savedHp) : playerCombat.maxHealth);
+        }
+        OpenView(MenuView.None, instant: true);
+        if (spawner != null && spawner.spawnOnStart && spawner.State == RoundState.Idle)
+        {
+            spawner.StartRounds();
+        }
+        gameplayUnblockTime = Time.unscaledTime + 0.16f;
+    }
+
+    void StartRetryRun()
+    {
+        CacheSceneReferences();
+        GameSaveData.RestoreElements(playerAbsorber);
+        if (playerCombat != null)
+        {
+            playerCombat.SetHealth(playerCombat.maxHealth);
+        }
+        OpenView(MenuView.None, instant: true);
+        if (spawner != null && spawner.spawnOnStart && spawner.State == RoundState.Idle)
+        {
+            spawner.StartRounds();
+        }
+        gameplayUnblockTime = Time.unscaledTime + 0.16f;
+    }
+
     void StartRunFromFreshScene(bool continueSaved, bool instantTransition = true)
     {
         CacheSceneReferences();
+        string curScene = SceneManager.GetActiveScene().name;
+        bool isStoryScene = string.Equals(curScene, "CaveHub", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase);
+
         if (continueSaved && GameSaveData.HasSave)
         {
             GameSaveData.RestoreElements(playerAbsorber);
@@ -424,7 +506,7 @@ public class GameMenuUI : MonoBehaviour
                 playerCombat.SetHealth(savedHp > 0f ? Mathf.Min(playerCombat.maxHealth, savedHp) : playerCombat.maxHealth);
             }
             OpenView(MenuView.None, instant: instantTransition);
-            if (spawner != null)
+            if (spawner != null && spawner.spawnOnStart)
             {
                 spawner.StartFromRound(GameSaveData.SavedRound, GameSaveData.SavedTotalKills);
             }
@@ -433,10 +515,11 @@ public class GameMenuUI : MonoBehaviour
         {
             float fullHp = playerCombat != null ? playerCombat.maxHealth : 100f;
             GameSaveData.MarkStartedNewRun(fullHp);
+            if (isStoryScene) GameSaveData.SavedSceneName = curScene;
             if (playerAbsorber != null) playerAbsorber.ClearState();
             if (playerCombat != null) playerCombat.SetHealth(fullHp);
             OpenView(MenuView.None, instant: instantTransition);
-            if (spawner != null && spawner.State == RoundState.Idle)
+            if (spawner != null && spawner.spawnOnStart && spawner.State == RoundState.Idle)
             {
                 spawner.StartRounds();
             }
@@ -578,6 +661,7 @@ public class GameMenuUI : MonoBehaviour
 
     void HandleMenuHotkeys()
     {
+        if (StoryDialogueUI.IsModalOpen) return;
         bool pausePressed = GameSettings.WasPressedThisFrame(GameAction.Pause);
         var kb = Keyboard.current;
         var gp = Gamepad.current;
@@ -807,8 +891,13 @@ public class GameMenuUI : MonoBehaviour
     void OnClickRetry()
     {
         PlayClickSound();
-        float fullHp = playerCombat != null ? playerCombat.maxHealth : 100f;
-        GameSaveData.MarkStartedNewRun(fullHp);
+        string curScene = SceneManager.GetActiveScene().name;
+        bool isDeadForest = string.Equals(curScene, "DeadForest", StringComparison.OrdinalIgnoreCase);
+        if (!isDeadForest)
+        {
+            float fullHp = playerCombat != null ? playerCombat.maxHealth : 100f;
+            GameSaveData.MarkStartedNewRun(fullHp);
+        }
         ReloadArenaWithMode(LaunchMode.Retry);
     }
 

@@ -434,7 +434,9 @@ public class FXKit : MonoBehaviour
     void PlaySprite(Sprite[] frames, Vector3 pos, float worldSize, Color tint,
                     float fps, bool flipX = false, bool fade = true, float rotation = 0f)
     {
-        if (frames == null || frames.Length == 0 || spritePool == null) return;
+        // frames[0] == null also catches sprites whose asset was deleted (Unity fake-null),
+        // which would otherwise throw MissingReferenceException on .bounds below.
+        if (frames == null || frames.Length == 0 || frames[0] == null || spritePool == null) return;
 
         SpriteFx fx = null;
         for (int i = 0; i < spritePool.Length; i++)

@@ -389,6 +389,36 @@ public class SpawnController : MonoBehaviour
         return enemy;
     }
 
+    /// <summary>Spawns a specific enemy prefab at a raycast-validated arena position with custom scaling.</summary>
+    public Enemy SpawnSpecificEnemy(GameObject prefab, float healthMultiplier = 1f, float damageMultiplier = 1f, Vector3? forcedPosition = null)
+    {
+        if (prefab == null) return null;
+        CachePlayer();
+
+        Vector3 position = forcedPosition.HasValue ? forcedPosition.Value : PickRandomSpawnPosition();
+        GameObject instance = Instantiate(prefab, position, Quaternion.identity);
+        Enemy enemy = instance.GetComponent<Enemy>();
+        if (enemy != null)
+        {
+            enemy.ApplyRoundScaling(healthMultiplier, damageMultiplier);
+            spawnedEnemies.Add(enemy);
+        }
+        return enemy;
+    }
+
+    /// <summary>Destroys all currently tracked enemies/corpses (used when transitioning between Dead Forest levels).</summary>
+    public void ClearAllSpawnedEnemies()
+    {
+        for (int i = spawnedEnemies.Count - 1; i >= 0; i--)
+        {
+            if (spawnedEnemies[i] != null)
+            {
+                Destroy(spawnedEnemies[i].gameObject);
+            }
+        }
+        spawnedEnemies.Clear();
+    }
+
     Enemy SpawnScaledEnemyForCurrentRound()
     {
         Enemy enemy = SpawnRandomEnemy();

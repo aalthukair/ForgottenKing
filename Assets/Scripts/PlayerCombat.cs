@@ -71,6 +71,28 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     /// <summary>True while a swing is playing. Plants movement and locks facing.</summary>
     public bool IsAttacking => attackTimer > 0f;
 
+    /// <summary>Set by PlayerAbilities during invulnerable ability windows (burrow, dash-slash, slam, dive-swoop).</summary>
+    public bool IsAbilityInvulnerable { get; set; }
+
+    /// <summary>Set by PlayerAbilities while an active move consumes Attack/Ability input.</summary>
+    public bool IsAbilitySuppressingAttack { get; set; }
+
+    /// <summary>Immediately cancels an in-progress melee swing so a stolen ability takes over cleanly.</summary>
+    public void CancelCurrentSwing()
+    {
+        attackTimer = 0f;
+        queuedSwing = false;
+        comboIndex = 0;
+        comboTimer = 0f;
+        isExecutionSwing = false;
+        if (controller != null) controller.IsAttacking = false;
+        if (attackHitbox != null)
+        {
+            attackHitbox.SetForceSuppressed(false);
+            attackHitbox.gameObject.SetActive(false);
+        }
+    }
+
     static readonly int H_Attack      = Animator.StringToHash("AttackTrigger");
     static readonly int H_AttackIndex = Animator.StringToHash("AttackIndex");
     static readonly int H_Hit         = Animator.StringToHash("HitTrigger");
@@ -209,6 +231,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     void OnAttackPressed()
     {
         if (dead) return;
+        if (IsAbilitySuppressingAttack || ElementWheel.AnyWheelOpen) return;
         if (controller != null && controller.IsStunned) return;
         // Left click belongs to the warp while it is held or executing a teleport strike,
         // so it must not also start a normal swing.
@@ -304,7 +327,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
 
     public void TakeDamage(DamageInfo info)
     {
-        if (dead || invulnTimer > 0f) return;
+        if (dead || invulnTimer > 0f || IsAbilityInvulnerable) return;
 
         health -= info.amount;
         invulnTimer = invulnTime;
@@ -382,7 +405,7 @@ public class PlayerCombat : MonoBehaviour, IDamageable
     /// </summary>
     public void OnPushedByEnemy(int pushDirection, float distance, float duration, float upwardLift, float extraStun, float damage = 0f, GameObject pusher = null)
     {
-        if (dead) return;
+        if (dead || IsAbilityInvulnerable) return;
 
         // Cancel any active or queued attack swing immediately.
         comboIndex = 0;

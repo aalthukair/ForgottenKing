@@ -43,6 +43,13 @@ public class ImpactBurst : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        BuildPool();
+    }
+
+    // The pool is not serialized, so a script recompile during Play mode wipes it while
+    // Awake never runs again. Rebuild it lazily instead of throwing every frame.
+    void BuildPool()
+    {
         pool = new Player[Mathf.Max(1, poolSize)];
         for (int i = 0; i < pool.Length; i++)
         {
@@ -69,7 +76,8 @@ public class ImpactBurst : MonoBehaviour
 
     void Spawn(Vector3 worldPos, float scaleMultiplier)
     {
-        if (frames == null || frames.Length == 0) return;
+        if (frames == null || frames.Length == 0 || frames[0] == null) return;
+        if (pool == null) BuildPool();
 
         Player p = null;
         for (int i = 0; i < pool.Length; i++)
@@ -90,7 +98,7 @@ public class ImpactBurst : MonoBehaviour
 
     void Update()
     {
-        if (frames == null || frames.Length == 0) return;
+        if (frames == null || frames.Length == 0 || pool == null) return;
         float step = Time.unscaledDeltaTime * framesPerSecond;
 
         for (int i = 0; i < pool.Length; i++)

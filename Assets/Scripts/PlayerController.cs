@@ -154,6 +154,7 @@ public class PlayerController : MonoBehaviour
 
     public bool IsDashing => dashing;
     public bool IsGrounded => grounded;
+    public Collider CurrentGroundCollider { get; private set; }
     public int Facing => facing;
     public int LastMoveDir => lastMoveDir;
     public bool IsStunned => stunTimer > 0f || pushTimer > 0f;
@@ -161,6 +162,51 @@ public class PlayerController : MonoBehaviour
 
     /// <summary>Set by PlayerCombat while a swing is playing. Plants the knight and locks facing.</summary>
     public bool IsAttacking { get; set; }
+
+    /// <summary>Set by PlayerAbilities while a stolen enemy move drives the player's motion.</summary>
+    public bool IsAbilityControlled { get; set; }
+
+    public bool IsBlockedAhead(int dir) => BlockedAhead(dir);
+
+    /// <summary>Cancels any active dash/slide/buffer when handing locomotion to an ability.</summary>
+    public void CancelDashAndSlide()
+    {
+        dashing = false;
+        sliding = false;
+        jumpBufferCounter = 0f;
+        dashTimer = 0f;
+    }
+
+    /// <summary>Synchronises internal velocity state from the Rigidbody after an ability ends.</summary>
+    public void SyncVelocityFromRigidbody()
+    {
+        if (rb != null)
+        {
+            velX = rb.linearVelocity.x;
+            velY = rb.linearVelocity.y;
+        }
+        dashing = false;
+        sliding = false;
+        jumpBufferCounter = 0f;
+    }
+
+    /// <summary>Drives the knight's Animator directly while a stolen ability controls movement.</summary>
+    public void SetAbilityAnimatorState(float speed, float verticalVel, bool isGrounded, bool isDashing = false, bool dashGrounded = false)
+    {
+        if (anim == null) return;
+        anim.SetFloat(H_Speed, speed);
+        anim.SetFloat(H_VerticalVel, verticalVel);
+        anim.SetBool(H_IsGrounded, isGrounded);
+        anim.SetBool(H_IsCrouching, false);
+        anim.SetBool(H_IsSliding, false);
+        anim.SetBool(H_IsDashing, isDashing);
+        anim.SetBool(H_DashGrounded, dashGrounded);
+    }
+
+    public void TriggerJumpAnim()
+    {
+        if (anim != null) anim.SetTrigger(H_Jump);
+    }
 
     /// <summary>Turn the knight to face a direction immediately (used before an attack).</summary>
     public void SetFacing(int dir)
@@ -242,6 +288,14 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        if (dashCdTimer > 0f) dashCdTimer -= Time.deltaTime;
+        if (dashJumpTimer > 0f) dashJumpTimer -= Time.deltaTime;
+        if (wallLockTimer > 0f) wallLockTimer -= Time.deltaTime;
+        if (stunTimer > 0f && !(rb != null && rb.isKinematic && pushTimer > 0f))
+            stunTimer -= Time.deltaTime;
+
+        if (IsAbilityControlled) return;
+
         ReadInput();
 
         if (!dashing && !sliding && !IsAttacking && Mathf.Abs(inputX) > 0.01f && wallLockTimer <= 0f)
@@ -252,12 +306,6 @@ public class PlayerController : MonoBehaviour
 
         if (jumpPressed) jumpBufferCounter = jumpBuffer;
         else jumpBufferCounter -= Time.deltaTime;
-
-        if (dashCdTimer > 0f) dashCdTimer -= Time.deltaTime;
-        if (dashJumpTimer > 0f) dashJumpTimer -= Time.deltaTime;
-        if (wallLockTimer > 0f) wallLockTimer -= Time.deltaTime;
-        if (stunTimer > 0f && !(rb != null && rb.isKinematic && pushTimer > 0f))
-            stunTimer -= Time.deltaTime;
 
         if (dashPressed && dashCdTimer <= 0f && !dashing) StartDash();
 
@@ -342,7 +390,7 @@ public class PlayerController : MonoBehaviour
 
     void FixedUpdate()
     {
-        if (rb.isKinematic) return;
+        if (rb.isKinematic || IsAbilityControlled) return;
 
         float dt = Time.fixedDeltaTime;
 
@@ -443,6 +491,7 @@ public class PlayerController : MonoBehaviour
         Vector3 castFrom = new Vector3(b.center.x, b.min.y + groundCastLift, b.center.z);
 
         grounded = false;
+        CurrentGroundCollider = null;
         int n = Physics.BoxCastNonAlloc(castFrom, castHalf, Vector3.down, groundHits,
                                         Quaternion.identity, castDist, groundMask,
                                         QueryTriggerInteraction.Ignore);
@@ -451,6 +500,7 @@ public class PlayerController : MonoBehaviour
             if (groundHits[i].distance <= 0f) continue;
             if (groundHits[i].normal.y < minGroundNormalY) continue;
             grounded = true;
+            CurrentGroundCollider = groundHits[i].collider;
             break;
         }
 
