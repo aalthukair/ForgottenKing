@@ -45,18 +45,20 @@ public static class StorySceneBuilder
     const string LeavesPrefabPath     = "Assets/Dark Platformer/Prefabs/Particles/FallingLeaves.prefab";
     const string CutoutMatPath        = "Assets/Resources/PlatformTileCutout.mat";
 
-    [MenuItem("ForgottenKing/Story/Build All Story Scenes (Cave Hub, Dead Forest & Sunken Crypt)")]
+    [MenuItem("ForgottenKing/Story/Build All Story Scenes (Upper World, Cave Hub, Dead Forest & Sunken Crypt)")]
     public static void BuildAllStoryScenes()
     {
+        UpperWorldSceneBuilder.BuildKingdomTownScene();
+        UpperWorldSceneBuilder.BuildForbiddenLibraryScene();
         BuildCaveHubScene();
         BuildDeadForestScene();
         BuildSunkenCryptScene();
         UpdateBuildSettings();
 
-        EditorSceneManager.OpenScene(CaveHubPath, OpenSceneMode.Single);
+        EditorSceneManager.OpenScene("Assets/Scenes/KingdomTown.unity", OpenSceneMode.Single);
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
-        Debug.Log("[StorySceneBuilder] Built CaveHub.unity, DeadForest.unity, SunkenCrypt.unity, and updated Build Settings.");
+        Debug.Log("[StorySceneBuilder] Built KingdomTown, ForbiddenLibrary, CaveHub, DeadForest, SunkenCrypt, and updated Build Settings.");
     }
 
     // ==================== 1. CAVE HUB (CHAPTER 2: THE SHATTER) ====================
@@ -476,6 +478,8 @@ public static class StorySceneBuilder
     {
         var ordered = new List<string>
         {
+            "Assets/Scenes/KingdomTown.unity",
+            "Assets/Scenes/ForbiddenLibrary.unity",
             CaveHubPath,
             DeadForestPath,
             SunkenCryptPath,
@@ -494,7 +498,7 @@ public static class StorySceneBuilder
             }
         }
         EditorBuildSettings.scenes = buildScenes.ToArray();
-        Debug.Log($"[StorySceneBuilder] Updated Build Settings with {buildScenes.Count} scenes (0 = CaveHub, 1 = DeadForest, 2 = SunkenCrypt).");
+        Debug.Log($"[StorySceneBuilder] Updated Build Settings with {buildScenes.Count} scenes (0 = KingdomTown, 1 = ForbiddenLibrary, 2 = CaveHub, 3 = DeadForest, 4 = SunkenCrypt).");
     }
 
     // ==================== HELPERS ====================

@@ -16,6 +16,8 @@ public class PortalVisualController : MonoBehaviour
     public bool isActivePortal = true;
     public float activeIntensity = 3.0f;
     public float dormantIntensity = 0.65f;
+    public float activeInnerIntensity = 1.7f;
+    public float activeHaloIntensity = 1.6f;
     public float activeOpacity = 0.96f;
     public float dormantOpacity = 0.42f;
     public float pulseSpeed = 2.4f;
@@ -93,7 +95,9 @@ public class PortalVisualController : MonoBehaviour
         float dormantIntensity = 0.65f,
         float activeOpacity = 0.96f,
         float dormantOpacity = 0.42f,
-        float intensityMult = 1f)
+        float intensityMult = 1f,
+        float activeInnerIntensity = 1.7f,
+        float activeHaloIntensity = 1.6f)
     {
         if (mat == null) return;
         float baseInt = active ? activeIntensity : dormantIntensity;
@@ -105,8 +109,8 @@ public class PortalVisualController : MonoBehaviour
         mat.SetColor(P_SparkColor, spark);
 
         mat.SetFloat(P_OuterIntensity, baseInt * intensityMult);
-        mat.SetFloat(P_InnerIntensity, (active ? 1.7f : 0.45f) * intensityMult);
-        mat.SetFloat(P_HaloIntensity, (active ? 1.6f : 0.35f) * intensityMult);
+        mat.SetFloat(P_InnerIntensity, (active ? activeInnerIntensity : 0.45f) * intensityMult);
+        mat.SetFloat(P_HaloIntensity, (active ? activeHaloIntensity : 0.35f) * intensityMult);
         mat.SetFloat(P_Opacity, active ? activeOpacity : dormantOpacity);
         mat.SetFloat(P_SwirlSpeed, active ? 2.1f : 0.45f);
         mat.SetFloat(P_SparkIntensity, active ? 2.4f : 0.25f);
@@ -151,7 +155,9 @@ public class PortalVisualController : MonoBehaviour
                 dormantIntensity,
                 activeOpacity,
                 dormantOpacity,
-                intensityMult);
+                intensityMult,
+                activeInnerIntensity,
+                activeHaloIntensity);
         }
 
         if (portalLight != null)

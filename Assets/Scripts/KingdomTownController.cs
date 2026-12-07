@@ -37,8 +37,8 @@ public class KingdomTownController : MonoBehaviour
 
     static readonly Color DayLightColor = new Color(1.0f, 0.96f, 0.88f);
     static readonly Color RiftLightColor = new Color(0.42f, 0.50f, 0.76f);
-    static readonly Color DaySkyColor = new Color(0.46f, 0.72f, 0.95f, 1f);
-    static readonly Color RiftSkyColor = new Color(0.10f, 0.12f, 0.22f, 1f);
+    static readonly Color DaySkyColor = new Color(0.45f, 0.63f, 0.67f, 1f);
+    static readonly Color RiftSkyColor = new Color(0.08f, 0.10f, 0.18f, 1f);
 
     Canvas bannerCanvas;
     Text locationText;
