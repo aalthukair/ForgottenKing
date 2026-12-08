@@ -7,10 +7,10 @@ EditorBuildSettings:
   m_Scenes:
   - enabled: 1
     path: Assets/Scenes/KingdomTown.unity
-    guid: bc1565ce5dc8b4e7bb3b8abd1b65f696
+    guid: 198a7c601d80f43b4bfa98a0f0a4faaa
   - enabled: 1
     path: Assets/Scenes/ForbiddenLibrary.unity
-    guid: 1119917036ef549f886ddefcd564e403
+    guid: f919ad386611e4afebeb0d06590a7378
   - enabled: 1
     path: Assets/Scenes/CaveHub.unity
     guid: 2cf3f063dd77144679cd591262dee337
@@ -20,16 +20,16 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/SunkenCrypt.unity
     guid: a60090413227d4c5fb4afd524450d9c9
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/Arena 1.unity
     guid: a1e7a0004f8b4c929d3e6f1a2b3c4d5e
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/Arena 2.unity
     guid: 6ee0d4d58d662ee4bb3952e5d270db61
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/Arena 3.unity
     guid: 865b4430ef129fe4fb638c3714bca0ec
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/SampleScene.unity
     guid: 99c9720ab356a0642a771bea13969a05
   m_configObjects:

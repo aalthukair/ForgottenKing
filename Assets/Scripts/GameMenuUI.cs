@@ -242,6 +242,8 @@ public class GameMenuUI : MonoBehaviour
     float portalCurrentBlend;
     float portalAudioFade;
     bool portalAvailable;
+    float portalPrepareDeadline;      // give up on the video after this much unscaled time
+    bool portalFallbackShown;
     bool portalRunning;
     int portalActiveIdx;
     bool portalWaitingNextFrame;
@@ -1560,10 +1562,16 @@ public class GameMenuUI : MonoBehaviour
         SetGroupInstant(portalBgGroup, false);
     }
 
-    void InitPortalVideoPlayers()
+void InitPortalVideoPlayers()
     {
-        VideoClip clip = menuPortalClip != null ? menuPortalClip : Resources.Load<VideoClip>("Video/MenuPortalLoop");
+        VideoClip clip = null;
         string fallbackUrl = null;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // WebGL requires URL streaming and cannot use File.Exists() or VideoClip assets
+        fallbackUrl = Application.streamingAssetsPath + "/MenuPortalLoop.mp4";
+#else
+        clip = menuPortalClip != null ? menuPortalClip : Resources.Load<VideoClip>("Video/MenuPortalLoop");
 
         if (clip == null)
         {
@@ -1581,6 +1589,7 @@ public class GameMenuUI : MonoBehaviour
             }
 #endif
         }
+#endif
 
         if (clip == null && string.IsNullOrEmpty(fallbackUrl))
         {
@@ -1644,16 +1653,39 @@ public class GameMenuUI : MonoBehaviour
             {
                 vp.source = VideoSource.Url;
                 vp.url = fallbackUrl;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+                // WebGL does not support VideoAudioOutputMode.AudioSource.
+                // Direct output + muted audio allows browser autoplay without user interaction.
+                vp.audioOutputMode = VideoAudioOutputMode.Direct;
+                vp.SetDirectAudioMute(0, true);
+                vp.SetDirectAudioVolume(0, 0f);
+#else
                 vp.audioOutputMode = VideoAudioOutputMode.AudioSource;
                 vp.controlledAudioTrackCount = 1;
                 vp.EnableAudioTrack(0, true);
                 vp.SetTargetAudioSource(0, audioSrc);
+#endif
             }
 
             int slotIndex = i;
-            vp.prepareCompleted += player => OnPortalPrepared(slotIndex, player);
+            vp.prepareCompleted += player =>
+            {
+                // Update duration once URL metadata loads (since clip is null on WebGL)
+                if (player.length > 0.2) portalClipDuration = player.length;
+                OnPortalPrepared(slotIndex, player);
+            };
             vp.seekCompleted += player => OnPortalSeekCompleted(slotIndex, player);
             vp.loopPointReached += player => OnPortalLoopPointReached(slotIndex, player);
+            // Nothing was listening for failure, so a video that never loads left the
+            // menu on its flat backdrop with no way to know why. Most often this is a
+            // 404 on WebGL, where the clip has to stream from StreamingAssets and some
+            // hosts do not serve that folder at all.
+            vp.errorReceived += (player, message) =>
+            {
+                Debug.LogWarning("[GameMenuUI] Portal video failed: " + message);
+                FailPortalBackground();
+            };
 
             portalPlayers[i] = vp;
             portalReady[i] = false;
@@ -1673,6 +1705,9 @@ public class GameMenuUI : MonoBehaviour
             portalRawImage.material = portalBlurMaterial;
         }
 
+        // If neither player has produced a frame by now, treat the video as unavailable.
+        portalPrepareDeadline = Time.unscaledTime + 6f;
+
         portalRawImage.texture = portalRTs[0];
         portalActiveIdx = 0;
         portalWaitingNextFrame = false;
@@ -1687,6 +1722,29 @@ public class GameMenuUI : MonoBehaviour
         RenderTexture.active = rt;
         GL.Clear(true, true, Color.black);
         RenderTexture.active = prev;
+    }
+
+    /// <summary>
+    /// Called when the portal video cannot be shown - a 404, a codec the browser will
+    /// not take, or a fetch that never completes.
+    ///
+    /// Rather than leaving the menu on its flat backdrop, this hides the whole portal
+    /// panel so the live scene rendering behind the menu shows through instead. That
+    /// needs no asset, cannot fail, and reads as a deliberate vista.
+    /// </summary>
+    void FailPortalBackground()
+    {
+        if (portalFallbackShown) return;
+        portalFallbackShown = true;
+        portalAvailable = false;
+        portalPrepareDeadline = 0f;
+
+        if (portalRawImage != null) portalRawImage.enabled = false;
+        if (portalBgGroup != null) SetGroupInstant(portalBgGroup, false);
+
+        // Stop the players so a late-arriving frame cannot pop the dead panel back on.
+        for (int i = 0; i < portalPlayers.Length; i++)
+            if (portalPlayers[i] != null) portalPlayers[i].Stop();
     }
 
     void OnPortalPrepared(int slot, VideoPlayer vp)
@@ -1728,6 +1786,23 @@ public class GameMenuUI : MonoBehaviour
     void TickPortalBackground(float udt)
     {
         if (!portalAvailable) return;
+
+        // A fetch that stalls or 404s does not always raise errorReceived on WebGL, so
+        // fall back on a deadline too rather than sitting on an empty texture forever.
+        if (portalPrepareDeadline > 0f && Time.unscaledTime > portalPrepareDeadline)
+        {
+            bool anyReady = false;
+            for (int i = 0; i < portalPlayers.Length; i++)
+                if (portalPlayers[i] != null && portalPlayers[i].isPrepared) { anyReady = true; break; }
+
+            if (!anyReady)
+            {
+                Debug.LogWarning("[GameMenuUI] Portal video never prepared; using the generated backdrop.");
+                FailPortalBackground();
+                return;
+            }
+            portalPrepareDeadline = 0f;   // prepared in time; stop checking
+        }
 
         bool wantRun = ShouldShowPortalBackground;
         if (!wantRun)
@@ -2014,8 +2089,18 @@ public class GameMenuUI : MonoBehaviour
     bool TryStartIntroVideo(bool continueSaved)
     {
         introContinueSaved = continueSaved;
-        VideoClip clip = introVideoClip != null ? introVideoClip : Resources.Load<VideoClip>("Video/IntroCutscene");
+
+        VideoClip clip = null;
         string fallbackUrl = null;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // WebGL has no VideoClip decoder: clips imported into the project cannot be
+        // played at all, and Resources.Load happily returns one, which is how this ends
+        // up as a black screen rather than an error. The browser can only stream a URL,
+        // and File.Exists cannot be used to check for it either.
+        fallbackUrl = Application.streamingAssetsPath + "/IntroCutscene.mp4";
+#else
+        clip = introVideoClip != null ? introVideoClip : Resources.Load<VideoClip>("Video/IntroCutscene");
 
         if (clip == null)
         {
@@ -2033,6 +2118,7 @@ public class GameMenuUI : MonoBehaviour
             }
 #endif
         }
+#endif
 
         if (clip == null && string.IsNullOrEmpty(fallbackUrl))
         {

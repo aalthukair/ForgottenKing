@@ -55,7 +55,7 @@ public class FXKit : MonoBehaviour
     public Color smokeTint = Color.white;
     public float walkSmokeSize = 3.3f;
     public float walkSmokeFps = 22f;
-    public float walkSmokeRise = 0.3f;
+    public float walkSmokeRise = 0f;
     public float dashSmokeSize = 8f;
     public float dashSmokeFps = 20f;
     public float dashSmokeRise = 0.3f;
@@ -130,6 +130,7 @@ public class FXKit : MonoBehaviour
     public float slideDustLife = 0.42f;
     [Range(0f, 1f)] public float slideDustAlpha = 0.42f;
     public float slideDustSpeed = 2.4f;
+    public float slideDustRise = -1f;
 
     [Header("Scale")]
     [Tooltip("The knight is ~3.7 units tall, so particles are sized against that.")]
@@ -981,7 +982,7 @@ public class FXKit : MonoBehaviour
         var col = k.dustColor;
         col.a = k.slideDustAlpha;
         // Thrown backwards along the slide and hugging the floor.
-        k.Burst(k.dust, feet + new Vector3(-dir * 0.3f, 0.1f, 0f) * k.worldScale, col,
+        k.Burst(k.dust, feet + new Vector3(-dir * 0.3f, k.slideDustRise, 0f) * k.worldScale, col,
                 k.slideDustCount, k.slideDustSpeed, 0.85f,
                 new Vector3(-dir * 1.4f, 0.75f, 0f),
                 k.slideDustSize, k.slideDustLife, -0.12f);

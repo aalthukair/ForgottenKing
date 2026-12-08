@@ -15573,14 +15573,14 @@ MonoBehaviour:
   smokeTint: {r: 1, g: 1, b: 1, a: 1}
   walkSmokeSize: 2.6
   walkSmokeFps: 22
-  walkSmokeRise: 0.25
+  walkSmokeRise: 0
   dashSmokeSize: 5
   dashSmokeFps: 20
   dashSmokeRise: 0.45
   landSizeMin: 3.4
   landSizeMax: 6.5
   landFps: 16
-  landRise: 1
+  landRise: 2
   spritePoolSize: 24
   blinkShardLength: 3.2
   blinkShardsPerStep: 3
@@ -15614,6 +15614,7 @@ MonoBehaviour:
   slideDustLife: 0.42
   slideDustAlpha: 0.42
   slideDustSpeed: 2.4
+  slideDustRise: -1
   worldScale: 1
 --- !u!114 &1616347221
 MonoBehaviour:
