@@ -633,8 +633,7 @@ public class CaveHubController : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
-        Font f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (f == null) f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        Font f = GameFonts.Prose;
 
         hubLocationText = CreateTopText("HubTitle", canvasGO.transform, new Vector2(0f, -24f), new Vector2(960f, 32f), 22, FontStyle.Bold, new Color(0.94f, 0.86f, 0.64f), f);
         hubObjectiveText = CreateTopText("HubObj", canvasGO.transform, new Vector2(0f, -52f), new Vector2(1060f, 24f), 14, FontStyle.Normal, new Color(0.76f, 0.82f, 0.90f, 0.94f), f);

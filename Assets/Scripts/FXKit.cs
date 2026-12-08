@@ -935,6 +935,44 @@ public class FXKit : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// One soft additive flash at a point: big, bright, and gone in a few frames.
+    /// The blunt instrument behind every "that just happened" moment.
+    /// </summary>
+    public static void Flash(Vector3 at, Color tint, float size, float life, float alpha)
+    {
+        var k = Instance;
+        if (k == null) return;
+        var ep = new ParticleSystem.EmitParams
+        {
+            position = at,
+            velocity = Vector3.zero,
+            startColor = new Color(tint.r, tint.g, tint.b, alpha),
+            startSize = size * k.worldScale,
+            startLifetime = life
+        };
+        k.sparks.Emit(ep, 1);
+    }
+
+    /// <summary>
+    /// The moment a stolen power comes on: a hard white core, a wider ring of the
+    /// ability's own colour, and a shell of embers thrown outward. Front-loaded so it
+    /// hits on frame one and clears immediately.
+    /// </summary>
+    public static void AbilityBurst(Vector3 centre, Color tint)
+    {
+        var k = Instance;
+        if (k == null) return;
+
+        // White core first, then the coloured bloom just behind it.
+        Flash(centre, new Color(1f, 0.98f, 0.94f), 2.6f, 0.07f, 0.85f);
+        Flash(centre, tint, 4.4f, 0.13f, 0.6f);
+
+        // Outward shell - no gravity, so it reads as a shockwave rather than debris.
+        k.Burst(k.sparks, centre, tint, 22, 13f, 1f, Vector3.zero, 0.2f, 0.2f, 0f);
+        k.Burst(k.embers, centre, tint, 10, 7f, 1f, Vector3.up * 0.4f, 0.34f, 0.45f, -0.3f);
+    }
+
     /// <summary>Low, wide, translucent dust kicked out behind a slide.</summary>
     public static void SlideDust(Vector3 feet, int dir)
     {

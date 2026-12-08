@@ -14,6 +14,13 @@ public class SunkenCryptController : MonoBehaviour
 {
     public const int TotalLevels = 5;
 
+    /// <summary>True while this arena is being replayed as an endless run.</summary>
+    bool Endless => EndlessMode.Active;
+    /// <summary>Last level that exists. Endless runs have no last level.</summary>
+    int LevelCap => Endless ? int.MaxValue : TotalLevels;
+    /// <summary>A boss waits at the end of every chapter, and every 5 levels after that.</summary>
+    bool IsBossLevel(int level) => Endless ? EndlessWaves.IsBossLevel(level) : level == TotalLevels;
+
     [Header("Core References")]
     public SpawnController spawner;
     public Light mainDirectionalLight;
@@ -222,7 +229,7 @@ public class SunkenCryptController : MonoBehaviour
 
     void BeginLevel(int level)
     {
-        currentLevel = Mathf.Clamp(level, 1, TotalLevels);
+        currentLevel = Mathf.Clamp(level, 1, LevelCap);
         levelCleared = false;
         arenaCompleted = false;
         ossuarySealBroken = (currentLevel != 3);
@@ -257,17 +264,30 @@ public class SunkenCryptController : MonoBehaviour
             mainDirectionalLight.intensity = LevelLightIntensities[idx];
         }
 
+        // In an endless run the only way on is the next-level portal, so the return
+        // portal stays shut for the whole run - otherwise both sit lit at once the
+        // moment a level is cleared. Leaving is done by dying or quitting to the menu.
+        if (Endless)
+        {
+            if (returnPortalObject != null) returnPortalObject.SetActive(false);
+            if (returnPortalVisual != null) returnPortalVisual.SetPortalActive(false);
+        }
+
         SpawnCuratedWave(currentLevel);
         TriggerLevelStoryBeat(currentLevel);
 
         if (headerTitleText != null)
-            headerTitleText.text = $"ARENA II: THE SUNKEN CRYPT  —  LEVEL {currentLevel} / {TotalLevels}";
+            headerTitleText.text = EndlessWaves.Header("ARENA II: THE SUNKEN CRYPT", currentLevel, TotalLevels, Endless);
         if (headerSubText != null)
             headerSubText.text = LevelNames[idx].ToUpperInvariant();
     }
 
     void SpawnCuratedWave(int level)
     {
+        // An endless run builds its own waves: the curated five are a scripted story
+        // beat, not a difficulty curve that can keep going.
+        if (Endless) { SpawnEndlessWave(level); return; }
+
         if (spawner == null || spawner.enemyPrefabs == null || spawner.enemyPrefabs.Length == 0) return;
 
         GameObject soldier = FindEnemyPrefab("enemy", "soldier", 0);
@@ -407,6 +427,68 @@ public class SunkenCryptController : MonoBehaviour
         floodWaterLayer.position = Vector3.Lerp(floodWaterLayer.position, target, Time.deltaTime * 1.8f);
     }
 
+    /// <summary>
+    /// Procedural wave for an endless run. Enemy count and stats climb with the level,
+    /// and every fifth level fields the arena's boss again, tougher each cycle.
+    /// </summary>
+    void SpawnEndlessWave(int level)
+    {
+        if (spawner == null || spawner.enemyPrefabs == null || spawner.enemyPrefabs.Length == 0) return;
+
+        GameObject soldier = FindEnemyPrefab("enemy", "soldier", 0);
+        GameObject slime   = FindEnemyPrefab("enemy2", "slime", 1);
+        GameObject rat     = FindEnemyPrefab("rat", "rat", 2);
+        GameObject bat     = FindEnemyPrefab("bat", "bat", 3);
+
+        float diff = EffectiveDifficulty;
+        float hp   = EndlessWaves.HealthScale(level);
+        float dmg  = EndlessWaves.DamageScale(level);
+
+        if (EndlessWaves.IsBossLevel(level))
+        {
+            var boss = spawner.SpawnSpecificEnemy(soldier, 1f, 1f, new Vector3(14f, 4.8f, 0f), 1f);
+            if (boss != null)
+            {
+                int cycle = EndlessWaves.BossCycle(level);
+                BossCombatBrain.AttachToBoss(
+                    boss,
+                    bossName: cycle > 1 ? "THE ROYAL GUARD" + "  " + Roman(cycle) : "THE ROYAL GUARD",
+                    scaleMultiplier: 1.6f * EndlessWaves.BossScale(level),
+                    baseHpMultiplier: 6.5f * EndlessWaves.BossHealthScale(level),
+                    difficulty: diff,
+                    bossColor: new Color(0.86f, 0.48f, 1f, 1f),
+                    enrageSpeaker: "THE ROYAL GUARD ENRAGES",
+                    enrageLine: "Black water floods the tomb - the Guard's blade quickens!");
+                AddEnemy(boss);
+            }
+        }
+
+        // Spread the escort across the arena so they do not all arrive from one side.
+        int count = EndlessWaves.MobCount(level);
+        var types = new GameObject[] { soldier, slime, rat, bat };
+        for (int i = 0; i < count; i++)
+        {
+            GameObject type = types[i % types.Length];
+            bool flier = type == bat;
+            float x = -4f + (i * 29f / Mathf.Max(1, count));
+            float y = flier ? 12.0f : 4.8f;
+            AddEnemy(spawner.SpawnSpecificEnemy(type, hp, dmg, new Vector3(x, y, 0f), diff));
+        }
+
+        EndlessMode.SubmitRound("SunkenCrypt", level);
+    }
+
+    static string Roman(int n)
+    {
+        switch (n)
+        {
+            case 1: return "I";   case 2: return "II";  case 3: return "III";
+            case 4: return "IV";  case 5: return "V";   case 6: return "VI";
+            case 7: return "VII"; case 8: return "VIII"; case 9: return "IX";
+            default: return n.ToString();
+        }
+    }
+
     GameObject FindEnemyPrefab(string fileHint, string nameHint, int fallbackIdx)
     {
         var list = spawner.enemyPrefabs;
@@ -477,10 +559,10 @@ public class SunkenCryptController : MonoBehaviour
             playerCombat.SetHealth(Mathf.Min(playerCombat.maxHealth, playerCombat.health + 24f));
         }
 
-        if (currentLevel < TotalLevels)
+        if (currentLevel < LevelCap)
         {
             int nextLevel = currentLevel + 1;
-            string nextName = LevelNames[nextLevel - 1];
+            string nextName = EndlessWaves.NameFor(LevelNames, nextLevel);
 
             if (levelPortalObject != null)
             {
@@ -489,7 +571,7 @@ public class SunkenCryptController : MonoBehaviour
             }
             if (levelPortalVisual != null)
             {
-                bool isBossNext = nextLevel == TotalLevels;
+                bool isBossNext = IsBossLevel(nextLevel);
                 levelPortalVisual.Configure(
                     isBossNext ? new Color(0.88f, 0.42f, 1.0f, 1f) : new Color(0.38f, 0.72f, 1.0f, 1f),
                     isBossNext ? new Color(0.12f, 0.02f, 0.18f, 1f) : new Color(0.02f, 0.06f, 0.18f, 1f),
@@ -501,8 +583,8 @@ public class SunkenCryptController : MonoBehaviour
             {
                 levelPortalInteractable.priority = 3;
                 levelPortalInteractable.promptLabel = $"ENTER LEVEL {nextLevel} — {nextName.ToUpperInvariant()}";
-                levelPortalInteractable.secondarySubtitle = nextLevel == TotalLevels ? "BOSS AHEAD • THE ROYAL GUARD" : "Descend deeper into the Sunken Crypt";
-                levelPortalInteractable.accentColor = nextLevel == TotalLevels ? new Color(0.86f, 0.48f, 1f) : new Color(0.45f, 0.78f, 1f);
+                levelPortalInteractable.secondarySubtitle = IsBossLevel(nextLevel) ? "BOSS AHEAD • THE ROYAL GUARD" : "Descend deeper into the Sunken Crypt";
+                levelPortalInteractable.accentColor = IsBossLevel(nextLevel) ? new Color(0.86f, 0.48f, 1f) : new Color(0.45f, 0.78f, 1f);
             }
 
             StoryDialogueUI.Instance?.PlayCue(true);
@@ -515,6 +597,9 @@ public class SunkenCryptController : MonoBehaviour
         else
         {
             // Level 5 (The Royal Guard) defeated!
+            // Chapter done: this arena can now be replayed endlessly from the hub.
+            if (!Endless) EndlessMode.MarkCleared("SunkenCrypt");
+
             arenaCompleted = true;
             GameFeel.Shake(0.42f);
             StoryDialogueUI.Instance?.PlayCue(true);
@@ -546,13 +631,13 @@ public class SunkenCryptController : MonoBehaviour
 
     void HandleLevelPortal(WorldInteractable item)
     {
-        if (!levelCleared || currentLevel >= TotalLevels) return;
+        if (!levelCleared || currentLevel >= LevelCap) return;
         int next = currentLevel + 1;
-        string nextName = LevelNames[next - 1];
+        string nextName = EndlessWaves.NameFor(LevelNames, next);
         StoryDialogueUI.Instance?.PlayCue(true);
         StoryDialogueUI.Instance?.FadeAndRun(
-            $"LEVEL {next} / {TotalLevels} — {nextName.ToUpperInvariant()}",
-            next == TotalLevels ? "THE EMPTY TOMB • BOSS ENCOUNTER" : "ARENA II • THE SUNKEN CRYPT",
+            Endless ? $"LEVEL {next} — {nextName.ToUpperInvariant()}" : $"LEVEL {next} / {TotalLevels} — {nextName.ToUpperInvariant()}",
+            IsBossLevel(next) ? "THE EMPTY TOMB • BOSS ENCOUNTER" : "ARENA II • THE SUNKEN CRYPT",
             () => BeginLevel(next),
             0.55f);
     }
@@ -729,8 +814,7 @@ public class SunkenCryptController : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
-        Font f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (f == null) f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        Font f = GameFonts.Prose;
 
         headerTitleText = CreateTopText("CryptTitle", canvasGO.transform, new Vector2(0f, -20f), new Vector2(960f, 30f), 20, FontStyle.Bold, new Color(0.82f, 0.90f, 1f), f);
         headerSubText   = CreateTopText("CryptSub",   canvasGO.transform, new Vector2(0f, -46f), new Vector2(760f, 22f), 14, FontStyle.Bold, new Color(0.46f, 0.78f, 1f), f);

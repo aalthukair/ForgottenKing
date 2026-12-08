@@ -14,6 +14,13 @@ public class DeadForestController : MonoBehaviour
 {
     public const int TotalLevels = 5;
 
+    /// <summary>True while this arena is being replayed as an endless run.</summary>
+    bool Endless => EndlessMode.Active;
+    /// <summary>Last level that exists. Endless runs have no last level.</summary>
+    int LevelCap => Endless ? int.MaxValue : TotalLevels;
+    /// <summary>A boss waits at the end of every chapter, and every 5 levels after that.</summary>
+    bool IsBossLevel(int level) => Endless ? EndlessWaves.IsBossLevel(level) : level == TotalLevels;
+
     [Header("Core References")]
     public SpawnController spawner;
     public Light mainDirectionalLight;
@@ -184,7 +191,7 @@ public class DeadForestController : MonoBehaviour
 
     void BeginLevel(int level)
     {
-        currentLevel = Mathf.Clamp(level, 1, TotalLevels);
+        currentLevel = Mathf.Clamp(level, 1, LevelCap);
         levelCleared = false;
         arenaCompleted = false;
         wardenBoss = null;
@@ -214,17 +221,30 @@ public class DeadForestController : MonoBehaviour
             mainDirectionalLight.intensity = LevelLightIntensities[idx];
         }
 
+        // In an endless run the only way on is the next-level portal, so the return
+        // portal stays shut for the whole run - otherwise both sit lit at once the
+        // moment a level is cleared. Leaving is done by dying or quitting to the menu.
+        if (Endless)
+        {
+            if (returnPortalObject != null) returnPortalObject.SetActive(false);
+            if (returnPortalVisual != null) returnPortalVisual.SetPortalActive(false);
+        }
+
         SpawnCuratedWave(currentLevel);
         TriggerLevelStoryBeat(currentLevel);
 
         if (headerTitleText != null)
-            headerTitleText.text = $"ARENA I: THE DEAD FOREST  —  LEVEL {currentLevel} / {TotalLevels}";
+            headerTitleText.text = EndlessWaves.Header("ARENA I: THE DEAD FOREST", currentLevel, TotalLevels, Endless);
         if (headerSubText != null)
             headerSubText.text = LevelNames[idx].ToUpperInvariant();
     }
 
     void SpawnCuratedWave(int level)
     {
+        // An endless run builds its own waves: the curated five are a scripted story
+        // beat, not a difficulty curve that can keep going.
+        if (Endless) { SpawnEndlessWave(level); return; }
+
         if (spawner == null || spawner.enemyPrefabs == null || spawner.enemyPrefabs.Length == 0) return;
 
         GameObject soldier = FindEnemyPrefab("enemy", "soldier", 0);
@@ -280,6 +300,68 @@ public class DeadForestController : MonoBehaviour
                 AddEnemy(spawner.SpawnSpecificEnemy(bat, 0.9f, 0.95f, new Vector3(6f, 12.0f, 0f), diff));
                 AddEnemy(spawner.SpawnSpecificEnemy(rat, 0.9f, 0.95f, new Vector3(22f, 3.5f, 0f), diff));
                 break;
+        }
+    }
+
+    /// <summary>
+    /// Procedural wave for an endless run. Enemy count and stats climb with the level,
+    /// and every fifth level fields the arena's boss again, tougher each cycle.
+    /// </summary>
+    void SpawnEndlessWave(int level)
+    {
+        if (spawner == null || spawner.enemyPrefabs == null || spawner.enemyPrefabs.Length == 0) return;
+
+        GameObject soldier = FindEnemyPrefab("enemy", "soldier", 0);
+        GameObject slime   = FindEnemyPrefab("enemy2", "slime", 1);
+        GameObject rat     = FindEnemyPrefab("rat", "rat", 2);
+        GameObject bat     = FindEnemyPrefab("bat", "bat", 3);
+
+        float diff = EffectiveDifficulty;
+        float hp   = EndlessWaves.HealthScale(level);
+        float dmg  = EndlessWaves.DamageScale(level);
+
+        if (EndlessWaves.IsBossLevel(level))
+        {
+            var boss = spawner.SpawnSpecificEnemy(soldier, 1f, 1f, new Vector3(14f, 4.8f, 0f), 1f);
+            if (boss != null)
+            {
+                int cycle = EndlessWaves.BossCycle(level);
+                BossCombatBrain.AttachToBoss(
+                    boss,
+                    bossName: cycle > 1 ? "THE WARDEN" + "  " + Roman(cycle) : "THE WARDEN",
+                    scaleMultiplier: 1.55f * EndlessWaves.BossScale(level),
+                    baseHpMultiplier: 6.0f * EndlessWaves.BossHealthScale(level),
+                    difficulty: diff,
+                    bossColor: new Color(0.32f, 0.96f, 0.62f, 1f),
+                    enrageSpeaker: "THE WARDEN ENRAGES",
+                    enrageLine: "Dead roots surge with green fire - The Warden's strikes grow relentless!");
+                AddEnemy(boss);
+            }
+        }
+
+        // Spread the escort across the arena so they do not all arrive from one side.
+        int count = EndlessWaves.MobCount(level);
+        var types = new GameObject[] { soldier, slime, rat, bat };
+        for (int i = 0; i < count; i++)
+        {
+            GameObject type = types[i % types.Length];
+            bool flier = type == bat;
+            float x = -4f + (i * 29f / Mathf.Max(1, count));
+            float y = flier ? 12.0f : 4.8f;
+            AddEnemy(spawner.SpawnSpecificEnemy(type, hp, dmg, new Vector3(x, y, 0f), diff));
+        }
+
+        EndlessMode.SubmitRound("DeadForest", level);
+    }
+
+    static string Roman(int n)
+    {
+        switch (n)
+        {
+            case 1: return "I";   case 2: return "II";  case 3: return "III";
+            case 4: return "IV";  case 5: return "V";   case 6: return "VI";
+            case 7: return "VII"; case 8: return "VIII"; case 9: return "IX";
+            default: return n.ToString();
         }
     }
 
@@ -353,10 +435,10 @@ public class DeadForestController : MonoBehaviour
             playerCombat.SetHealth(Mathf.Min(playerCombat.maxHealth, playerCombat.health + 22f));
         }
 
-        if (currentLevel < TotalLevels)
+        if (currentLevel < LevelCap)
         {
             int nextLevel = currentLevel + 1;
-            string nextName = LevelNames[nextLevel - 1];
+            string nextName = EndlessWaves.NameFor(LevelNames, nextLevel);
 
             if (levelPortalObject != null)
             {
@@ -365,7 +447,7 @@ public class DeadForestController : MonoBehaviour
             }
             if (levelPortalVisual != null)
             {
-                bool isBossNext = nextLevel == TotalLevels;
+                bool isBossNext = IsBossLevel(nextLevel);
                 levelPortalVisual.Configure(
                     isBossNext ? new Color(1f, 0.35f, 0.30f, 1f) : new Color(0.32f, 0.96f, 0.72f, 1f),
                     isBossNext ? new Color(0.16f, 0.02f, 0.04f, 1f) : new Color(0.02f, 0.14f, 0.12f, 1f),
@@ -376,8 +458,8 @@ public class DeadForestController : MonoBehaviour
             if (levelPortalInteractable != null)
             {
                 levelPortalInteractable.promptLabel = $"ENTER LEVEL {nextLevel} — {nextName.ToUpperInvariant()}";
-                levelPortalInteractable.secondarySubtitle = nextLevel == TotalLevels ? "BOSS AHEAD • THE WARDEN" : "Step through the forest portal";
-                levelPortalInteractable.accentColor = nextLevel == TotalLevels ? new Color(1f, 0.40f, 0.34f) : new Color(0.35f, 0.96f, 0.72f);
+                levelPortalInteractable.secondarySubtitle = IsBossLevel(nextLevel) ? "BOSS AHEAD • THE WARDEN" : "Step through the forest portal";
+                levelPortalInteractable.accentColor = IsBossLevel(nextLevel) ? new Color(1f, 0.40f, 0.34f) : new Color(0.35f, 0.96f, 0.72f);
             }
 
             StoryDialogueUI.Instance?.PlayCue(true);
@@ -393,6 +475,9 @@ public class DeadForestController : MonoBehaviour
             arenaCompleted = true;
             GameFeel.Shake(0.40f);
             StoryDialogueUI.Instance?.PlayCue(true);
+
+            // Chapter done: this arena can now be replayed endlessly from the hub.
+            if (!Endless) EndlessMode.MarkCleared("DeadForest");
 
             if (rewardAltarObject != null)
             {
@@ -421,13 +506,13 @@ public class DeadForestController : MonoBehaviour
 
     void HandleLevelPortal(WorldInteractable item)
     {
-        if (!levelCleared || currentLevel >= TotalLevels) return;
+        if (!levelCleared || currentLevel >= LevelCap) return;
         int next = currentLevel + 1;
-        string nextName = LevelNames[next - 1];
+        string nextName = EndlessWaves.NameFor(LevelNames, next);
         StoryDialogueUI.Instance?.PlayCue(true);
         StoryDialogueUI.Instance?.FadeAndRun(
-            $"LEVEL {next} / {TotalLevels} — {nextName.ToUpperInvariant()}",
-            next == TotalLevels ? "HEART OF THE FOREST • BOSS ENCOUNTER" : "ARENA I • THE DEAD FOREST",
+            Endless ? $"LEVEL {next} — {nextName.ToUpperInvariant()}" : $"LEVEL {next} / {TotalLevels} — {nextName.ToUpperInvariant()}",
+            IsBossLevel(next) ? "HEART OF THE FOREST • BOSS ENCOUNTER" : "ARENA I • THE DEAD FOREST",
             () => BeginLevel(next),
             0.55f);
     }
@@ -558,8 +643,7 @@ public class DeadForestController : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
-        Font f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (f == null) f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        Font f = GameFonts.Prose;
 
         headerTitleText = CreateTopText("ForestTitle", canvasGO.transform, new Vector2(0f, -20f), new Vector2(920f, 30f), 20, FontStyle.Bold, new Color(0.92f, 0.86f, 0.68f), f);
         headerSubText   = CreateTopText("ForestSub",   canvasGO.transform, new Vector2(0f, -46f), new Vector2(760f, 22f), 14, FontStyle.Bold, new Color(0.55f, 0.92f, 0.74f), f);

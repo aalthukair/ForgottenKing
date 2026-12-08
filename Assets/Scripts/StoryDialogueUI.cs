@@ -48,6 +48,18 @@ public class StoryDialogueUI : MonoBehaviour
     // Parchment document reader modal
     GameObject docModalRoot;
     CanvasGroup docModalGroup;
+    [Header("Paper animation")]
+    [Tooltip("Seconds for a paper to rise into place.")]
+    public float docOpenTime = 0.20f;
+    [Tooltip("Seconds for it to drop away again. A touch faster, so dismissing feels brisk.")]
+    public float docCloseTime = 0.15f;
+    [Tooltip("How far below its resting place the paper starts, in canvas units.")]
+    public float docRise = 110f;
+
+    RectTransform docCardRT;      // the parchment itself, slid in and out
+    float docAnim;                // 0 = away, 1 = fully presented
+    bool docClosing;              // playing the exit before the modal is switched off
+    Action pendingDocClosed;
     Text docHeaderTag;
     Text docTitleText;
     Text docBodyText;
@@ -126,8 +138,9 @@ public class StoryDialogueUI : MonoBehaviour
         Instance = this;
 
         parchmentSprite = Resources.Load<Sprite>("UI/ParchmentBoard");
-        bodyFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (bodyFont == null) bodyFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        // The story is told on parchment, so it is set in the Display face - the only
+        // one here with real lowercase, and the only one readable at paragraph length.
+        bodyFont = GameFonts.Prose;
         whiteSprite = CreateWhiteSprite();
 
         BuildAudio();
@@ -213,6 +226,8 @@ public class StoryDialogueUI : MonoBehaviour
         docFooterHint.text = $"PRESS [{closeKey}] / [SPACE] / [ESC] OR CLICK TO CONTINUE";
 
         docModalRoot.SetActive(true);
+        docAnim = 0f;             // rises into place in TickDocumentAnim
+        docClosing = false;
         if (uiCanvas != null) uiCanvas.sortingOrder = 320; // above the menu canvas (300) while reading
         if (TimeController.Instance != null) TimeController.Instance.SetPaused(true);
         PlayCue(true);
@@ -220,19 +235,54 @@ public class StoryDialogueUI : MonoBehaviour
 
     public void CloseDocument()
     {
-        if (!documentOpen) return;
+        if (!documentOpen || docClosing) return;
+
+        // Hand the exit to the animation. documentOpen stays true until it finishes, so
+        // input stays captured and the paper is not yanked away mid-slide.
+        docClosing = true;
+        pendingDocClosed = onDocClosed;
+        onDocClosed = null;
+        PlayCue(true);
+    }
+
+    /// <summary>Runs once the close animation has played out.</summary>
+    void FinishCloseDocument()
+    {
         documentOpen = false;
+        docClosing = false;
         if (docModalRoot != null) docModalRoot.SetActive(false);
         if (uiCanvas != null) uiCanvas.sortingOrder = 240;
         if (TimeController.Instance != null && (GameMenuUI.Instance == null || GameMenuUI.Instance.CurrentView == GameMenuUI.MenuView.None))
         {
             TimeController.Instance.SetPaused(false);
         }
-        PlayCue(true);
 
-        var cb = onDocClosed;
-        onDocClosed = null;
+        var cb = pendingDocClosed;
+        pendingDocClosed = null;
         cb?.Invoke();
+    }
+
+    /// <summary>Slides and fades the paper in and out. Unscaled, since the world is paused.</summary>
+    void TickDocumentAnim()
+    {
+        if (docModalRoot == null || !docModalRoot.activeSelf) return;
+
+        float dt = Time.unscaledDeltaTime;
+        if (docClosing)
+        {
+            docAnim = Mathf.MoveTowards(docAnim, 0f, dt / Mathf.Max(docCloseTime, 0.01f));
+            if (docAnim <= 0.0001f) { FinishCloseDocument(); return; }
+        }
+        else
+        {
+            docAnim = Mathf.MoveTowards(docAnim, 1f, dt / Mathf.Max(docOpenTime, 0.01f));
+        }
+
+        // Ease out on the way in, so it settles rather than arriving at full speed.
+        float e = 1f - (1f - docAnim) * (1f - docAnim);
+        if (docModalGroup != null) docModalGroup.alpha = e;
+        if (docCardRT != null)
+            docCardRT.anchoredPosition = new Vector2(docCardRT.anchoredPosition.x, (e - 1f) * docRise);
     }
 
     public void ToggleJournal()
@@ -295,6 +345,7 @@ public class StoryDialogueUI : MonoBehaviour
 
     void Update()
     {
+        TickDocumentAnim();
         CacheSceneRefs();
         float udt = Time.unscaledDeltaTime;
         SampleInteractInput();
@@ -719,11 +770,11 @@ public class StoryDialogueUI : MonoBehaviour
         keyBadge.pivot = new Vector2(0f, 0.5f);
         promptKeyText = CreateText("KeyText", keyBadge, Vector2.zero, new Vector2(40f, 38f), 17, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(1f, 0.90f, 0.58f));
 
-        promptMainText = CreateText("Main", inner, new Vector2(60f, 8f), new Vector2(268f, 24f), 15, FontStyle.Bold, TextAnchor.MiddleLeft, Color.white);
+        promptMainText = CreateText("Main", inner, new Vector2(60f, 11f), new Vector2(268f, 26f), 16, FontStyle.Bold, TextAnchor.MiddleLeft, Color.white);
         promptMainText.rectTransform.anchorMin = promptMainText.rectTransform.anchorMax = new Vector2(0f, 0.5f);
         promptMainText.rectTransform.pivot = new Vector2(0f, 0.5f);
 
-        promptSubText = CreateText("Sub", inner, new Vector2(60f, -13f), new Vector2(268f, 18f), 12, FontStyle.Normal, TextAnchor.MiddleLeft, new Color(0.75f, 0.78f, 0.85f));
+        promptSubText = CreateText("Sub", inner, new Vector2(60f, -14f), new Vector2(268f, 18f), 12, FontStyle.Normal, TextAnchor.MiddleLeft, new Color(0.75f, 0.78f, 0.85f));
         promptSubText.rectTransform.anchorMin = promptSubText.rectTransform.anchorMax = new Vector2(0f, 0.5f);
         promptSubText.rectTransform.pivot = new Vector2(0f, 0.5f);
 
@@ -792,12 +843,13 @@ public class StoryDialogueUI : MonoBehaviour
         cardRT.anchorMin = cardRT.anchorMax = new Vector2(0.5f, 0.5f);
         cardRT.pivot = new Vector2(0.5f, 0.5f);
         cardRT.sizeDelta = new Vector2(820f, 540f);
+        docCardRT = cardRT;
         var cardImg = cardGO.GetComponent<Image>();
         cardImg.sprite = parchmentSprite != null ? parchmentSprite : whiteSprite;
         cardImg.color = parchmentSprite != null ? Color.white : new Color(0.84f, 0.76f, 0.60f, 1f);
 
-        docHeaderTag = CreateText("HeaderTag", cardRT, new Vector2(0f, 198f), new Vector2(680f, 26f), 15, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.36f, 0.16f, 0.08f));
-        docTitleText = CreateText("Title", cardRT, new Vector2(0f, 158f), new Vector2(680f, 44f), 30, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.14f, 0.09f, 0.06f));
+        docHeaderTag = CreateText("HeaderTag", cardRT, new Vector2(0f, 198f), new Vector2(680f, 26f), 15, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.36f, 0.16f, 0.08f), shadow: false);
+        docTitleText = CreateText("Title", cardRT, new Vector2(0f, 158f), new Vector2(680f, 44f), 30, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.14f, 0.09f, 0.06f), shadow: false);
 
         var divGO = new GameObject("Divider", typeof(RectTransform), typeof(Image));
         divGO.transform.SetParent(cardRT, false);
@@ -810,10 +862,10 @@ public class StoryDialogueUI : MonoBehaviour
         docAccentLine.color = new Color(0.52f, 0.34f, 0.16f, 0.9f);
         docAccentLine.raycastTarget = false;
 
-        docBodyText = CreateText("Body", cardRT, new Vector2(0f, -12f), new Vector2(660f, 250f), 21, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.16f, 0.11f, 0.07f));
+        docBodyText = CreateText("Body", cardRT, new Vector2(0f, -12f), new Vector2(660f, 250f), 21, FontStyle.Normal, TextAnchor.MiddleCenter, new Color(0.16f, 0.11f, 0.07f), shadow: false);
         docBodyText.lineSpacing = 1.24f;
 
-        docFooterHint = CreateText("Footer", cardRT, new Vector2(0f, -192f), new Vector2(680f, 28f), 14, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.34f, 0.22f, 0.12f, 0.92f));
+        docFooterHint = CreateText("Footer", cardRT, new Vector2(0f, -192f), new Vector2(680f, 28f), 14, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.34f, 0.22f, 0.12f, 0.92f), shadow: false);
 
         docModalRoot.SetActive(false);
     }
@@ -843,13 +895,13 @@ public class StoryDialogueUI : MonoBehaviour
         CreateText("JTitle", cardRT, new Vector2(0f, 250f), new Vector2(760f, 40f), 28, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.14f, 0.09f, 0.06f)).text = "THE SHATTER — STORY JOURNAL";
 
         CreateText("KeysHdr", cardRT, new Vector2(0f, 195f), new Vector2(760f, 24f), 15, FontStyle.Bold, TextAnchor.MiddleLeft, new Color(0.45f, 0.22f, 0.08f)).text = "ROYAL CHAMBER KEYS";
-        journalKeysText = CreateText("KeysBody", cardRT, new Vector2(0f, 140f), new Vector2(760f, 82f), 16, FontStyle.Bold, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f));
+        journalKeysText = CreateText("KeysBody", cardRT, new Vector2(0f, 140f), new Vector2(760f, 82f), 16, FontStyle.Bold, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f), shadow: false);
 
         CreateText("CluesHdr", cardRT, new Vector2(0f, 70f), new Vector2(760f, 24f), 15, FontStyle.Bold, TextAnchor.MiddleLeft, new Color(0.45f, 0.22f, 0.08f)).text = "RECOVERED CLUES";
-        journalCluesText = CreateText("CluesBody", cardRT, new Vector2(0f, 6f), new Vector2(760f, 102f), 16, FontStyle.Normal, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f));
+        journalCluesText = CreateText("CluesBody", cardRT, new Vector2(0f, 6f), new Vector2(760f, 102f), 16, FontStyle.Normal, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f), shadow: false);
 
         CreateText("LettersHdr", cardRT, new Vector2(0f, -68f), new Vector2(760f, 24f), 15, FontStyle.Bold, TextAnchor.MiddleLeft, new Color(0.45f, 0.22f, 0.08f)).text = "SCHOLAR'S LETTERS";
-        journalLettersText = CreateText("LettersBody", cardRT, new Vector2(0f, -158f), new Vector2(760f, 150f), 15, FontStyle.Normal, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f));
+        journalLettersText = CreateText("LettersBody", cardRT, new Vector2(0f, -158f), new Vector2(760f, 150f), 15, FontStyle.Normal, TextAnchor.UpperLeft, new Color(0.18f, 0.12f, 0.07f), shadow: false);
 
         CreateText("JFooter", cardRT, new Vector2(0f, -256f), new Vector2(760f, 26f), 14, FontStyle.Bold, TextAnchor.MiddleCenter, new Color(0.35f, 0.22f, 0.12f)).text = "PRESS [J] / [ESC] OR CLICK TO CLOSE";
 
@@ -887,7 +939,7 @@ public class StoryDialogueUI : MonoBehaviour
         return rt;
     }
 
-    Text CreateText(string name, Transform parent, Vector2 pos, Vector2 size, int fontSize, FontStyle style, TextAnchor align, Color color)
+    Text CreateText(string name, Transform parent, Vector2 pos, Vector2 size, int fontSize, FontStyle style, TextAnchor align, Color color, bool shadow = true)
     {
         var go = new GameObject(name, typeof(RectTransform), typeof(Text));
         go.transform.SetParent(parent, false);
@@ -897,7 +949,9 @@ public class StoryDialogueUI : MonoBehaviour
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
         var txt = go.GetComponent<Text>();
-        txt.font = bodyFont;
+        // Big enough to be a title takes the display face; everything smaller takes the
+        // readable one. Keeps headline character without making prompts hard to read.
+        txt.font = fontSize >= GameFonts.DisplayMinSize ? GameFonts.Display : GameFonts.Prose;
         txt.fontSize = fontSize;
         txt.fontStyle = style;
         txt.alignment = align;
@@ -905,6 +959,19 @@ public class StoryDialogueUI : MonoBehaviour
         txt.horizontalOverflow = HorizontalWrapMode.Wrap;
         txt.verticalOverflow = VerticalWrapMode.Overflow;
         txt.raycastTarget = false;
+
+        // Prompts and banners sit over busy pixel art and need lifting off it. Text on
+        // the parchment does not: the page is already high contrast, and a shadow there
+        // just makes it look smudged.
+        if (!shadow) return txt;
+
+        var deep = go.AddComponent<Shadow>();
+        deep.effectColor = new Color(0f, 0f, 0f, 0.45f);
+        deep.effectDistance = new Vector2(2f, -2f);
+        var tight = go.AddComponent<Shadow>();
+        tight.effectColor = new Color(0f, 0f, 0f, 0.85f);
+        tight.effectDistance = new Vector2(1f, -1f);
+
         return txt;
     }
 

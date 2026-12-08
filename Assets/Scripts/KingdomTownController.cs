@@ -432,8 +432,7 @@ public class KingdomTownController : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920f, 1080f);
         scaler.matchWidthOrHeight = 0.5f;
 
-        Font f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (f == null) f = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        Font f = GameFonts.Prose;
 
         locationText = CreateTopText("TownTitle", canvasGO.transform, new Vector2(0f, -24f), new Vector2(980f, 32f), 22, FontStyle.Bold, new Color(1f, 0.94f, 0.74f), f);
         objectiveText = CreateTopText("TownObj", canvasGO.transform, new Vector2(0f, -52f), new Vector2(1140f, 24f), 14, FontStyle.Normal, new Color(0.92f, 0.94f, 0.98f, 0.95f), f);

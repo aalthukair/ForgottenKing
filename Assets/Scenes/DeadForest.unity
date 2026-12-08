@@ -246,6 +246,7 @@ GameObject:
   m_Component:
   - component: {fileID: 163584428}
   - component: {fileID: 163584427}
+  - component: {fileID: 163584429}
   m_Layer: 0
   m_Name: PortalLight
   m_TagString: Untagged
@@ -333,6 +334,35 @@ Transform:
   m_Children: []
   m_Father: {fileID: 481717669}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &163584429
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 163584426}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalLightData
+  m_UsePipelineSettings: 1
+  m_AdditionalLightsShadowResolutionTier: 2
+  m_CustomShadowLayers: 0
+  m_LightCookieSize: {x: 1, y: 1}
+  m_LightCookieOffset: {x: 0, y: 0}
+  m_SoftShadowQuality: 0
+  m_RenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_ShadowRenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_Version: 4
+  m_LightLayerMask: 1
+  m_ShadowLayerMask: 1
+  m_RenderingLayers: 1
+  m_ShadowRenderingLayers: 1
 --- !u!1 &180000010
 GameObject:
   m_ObjectHideFlags: 0
@@ -1192,6 +1222,8 @@ MonoBehaviour:
   isActivePortal: 0
   activeIntensity: 3
   dormantIntensity: 0.65
+  activeInnerIntensity: 1.7
+  activeHaloIntensity: 1.6
   activeOpacity: 0.96
   dormantOpacity: 0.42
   pulseSpeed: 2.4
@@ -1691,6 +1723,8 @@ MonoBehaviour:
   runDustMinSpeed: 3.5
   runDustInterval: 0.085
   landMinSpeed: 6
+  feetLift: 0.85
+  landLift: 0.5
 --- !u!82 &503261468
 AudioSource:
   m_ObjectHideFlags: 0
@@ -2049,6 +2083,8 @@ MonoBehaviour:
   isActivePortal: 1
   activeIntensity: 3
   dormantIntensity: 0.65
+  activeInnerIntensity: 1.7
+  activeHaloIntensity: 1.6
   activeOpacity: 0.96
   dormantOpacity: 0.42
   pulseSpeed: 2.4
@@ -3031,6 +3067,7 @@ GameObject:
   m_Component:
   - component: {fileID: 850194835}
   - component: {fileID: 850194834}
+  - component: {fileID: 850194836}
   m_Layer: 0
   m_Name: PortalLight
   m_TagString: Untagged
@@ -3118,6 +3155,35 @@ Transform:
   m_Children: []
   m_Father: {fileID: 519183550}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &850194836
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 850194833}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 474bcb49853aa07438625e644c072ee6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.UniversalAdditionalLightData
+  m_UsePipelineSettings: 1
+  m_AdditionalLightsShadowResolutionTier: 2
+  m_CustomShadowLayers: 0
+  m_LightCookieSize: {x: 1, y: 1}
+  m_LightCookieOffset: {x: 0, y: 0}
+  m_SoftShadowQuality: 0
+  m_RenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_ShadowRenderingLayersMask:
+    serializedVersion: 0
+    m_Bits: 1
+  m_Version: 4
+  m_LightLayerMask: 1
+  m_ShadowLayerMask: 1
+  m_RenderingLayers: 1
+  m_ShadowRenderingLayers: 1
 --- !u!4 &875053092 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 372971510985435353, guid: 7d6ab5e49d5431141afe7416d11039fa, type: 3}

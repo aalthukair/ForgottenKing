@@ -37,6 +37,7 @@ public class RoundUI : MonoBehaviour
     Text bannerSubtitle;
 
     Font uiFont;
+    Font bannerFont;
     float bannerHoldTimer;
     bool bannerPersistent;
     float bannerAlpha;
@@ -104,11 +105,12 @@ public class RoundUI : MonoBehaviour
 
     void BuildUI()
     {
-        uiFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (uiFont == null)
-        {
-            uiFont = Font.CreateDynamicFontFromOSFont("Arial", 32);
-        }
+        // Counters and small labels are caps; the centre banners are set in the Display
+        // face by CreateText, which picks on size.
+        uiFont = GameFonts.Heading;
+        bannerFont = GameFonts.Display;
+        if (uiFont == null) uiFont = GameFonts.Fallback;
+        if (bannerFont == null) bannerFont = uiFont;
 
         var canvasGO = new GameObject("RoundUI Canvas", typeof(Canvas), typeof(CanvasScaler));
         canvasGO.transform.SetParent(transform, false);
@@ -178,7 +180,8 @@ public class RoundUI : MonoBehaviour
         var go = new GameObject(name, typeof(RectTransform));
         go.transform.SetParent(parent, false);
         var txt = go.AddComponent<Text>();
-        txt.font = uiFont;
+        // Anything set this large is a banner, not a label, so it gets the Display face.
+        txt.font = fontSize >= 40 && bannerFont != null ? bannerFont : uiFont;
         txt.fontSize = fontSize;
         txt.alignment = alignment;
         txt.color = color;

@@ -407,8 +407,7 @@ public class ElementWheel : MonoBehaviour
     static Font GetFont()
     {
         if (cachedFont != null) return cachedFont;
-        cachedFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (cachedFont == null) cachedFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        cachedFont = GameFonts.Heading;
         return cachedFont;
     }
 

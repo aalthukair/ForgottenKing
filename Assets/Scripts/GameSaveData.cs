@@ -369,6 +369,9 @@ public static class GameSaveData
     /// <summary>Clears all saved run data, returning the Main Menu to first-time "Start Game" and intro video state.</summary>
     public static void ClearAllSaveData()
     {
+        // Endless records are arena progress, so a fresh game clears them too.
+        EndlessMode.ResetAll();
+
         PlayerPrefs.DeleteKey(KeyHasPlayed);
         PlayerPrefs.DeleteKey(KeyIntroWatched);
         PlayerPrefs.DeleteKey(KeySavedRound);

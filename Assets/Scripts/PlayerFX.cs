@@ -37,11 +37,19 @@ public class PlayerFX : MonoBehaviour
         box = GetComponent<BoxCollider>();
     }
 
+    [Header("Spawn height")]
+    [Tooltip("Lifts every ground effect off the collider floor. The collider bottom sits " +
+             "below where the boots actually read, so dust spawned there looks like it is " +
+             "coming out of the floor rather than off the player.")]
+    public float feetLift = 0.85f;
+    [Tooltip("Extra lift for the landing puff, which reads better a little higher still.")]
+    public float landLift = 0.5f;
+
     Vector3 Feet()
     {
-        if (box == null) return transform.position;
+        if (box == null) return transform.position + Vector3.up * feetLift;
         var b = box.bounds;
-        return new Vector3(b.center.x, b.min.y, b.center.z);
+        return new Vector3(b.center.x, b.min.y + feetLift, b.center.z);
     }
 
     void Update()
@@ -57,7 +65,7 @@ public class PlayerFX : MonoBehaviour
 
         if (grounded && !wasGrounded)
         {
-            if (lastFallSpeed >= landMinSpeed) FXKit.LandPuff(Feet() + new Vector3(0, 1, 0), lastFallSpeed);
+            if (lastFallSpeed >= landMinSpeed) FXKit.LandPuff(Feet() + Vector3.up * landLift, lastFallSpeed);
             if (audioFX != null) audioFX.PlayLand(lastFallSpeed);
             lastFallSpeed = 0f;
         }

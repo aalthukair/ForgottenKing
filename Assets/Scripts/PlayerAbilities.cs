@@ -84,6 +84,9 @@ public class PlayerAbilities : MonoBehaviour
     AudioClip clipDenied;
 
     AbilityState state = AbilityState.None;
+    EnemyAbilityType activeAbility = EnemyAbilityType.None;
+    AudioClip clipAbilityOn;
+    AbilityFX abilityFX;
     float stateTimer;
     float stateDuration;
     float graceInvulnTimer;
@@ -249,6 +252,10 @@ public class PlayerAbilities : MonoBehaviour
         clipBatSwoop = Resources.Load<AudioClip>("Audio/Abilities/BatSwoop");
         clipEquip = Resources.Load<AudioClip>("Audio/Abilities/Equip");
         clipDenied = Resources.Load<AudioClip>("Audio/Abilities/Denied");
+        clipAbilityOn = Resources.Load<AudioClip>("Audio/Abilities/AbilityOn");
+
+        abilityFX = GetComponent<AbilityFX>();
+        if (abilityFX == null) abilityFX = gameObject.AddComponent<AbilityFX>();
     }
 
     void PlaySfx(AudioClip clip, float vol = 0.85f, float pitch = 1f)
@@ -370,6 +377,8 @@ public class PlayerAbilities : MonoBehaviour
             return;
         }
 
+        activeAbility = ability;
+
         switch (ability)
         {
             case EnemyAbilityType.SoldierDashSlash:
@@ -392,6 +401,14 @@ public class PlayerAbilities : MonoBehaviour
 
     void BeginAbilityControl(bool invulnerable, bool suppressAttack)
     {
+        // Every power comes through here, so the activation beat lives here rather than
+        // being repeated in each Start* method.
+        PlaySfx(clipAbilityOn, 0.95f);
+        if (abilityFX != null && activeAbility != EnemyAbilityType.None)
+            abilityFX.PlayActivation(EnemyAbilityCatalog.GetIcon(activeAbility),
+                                     EnemyAbilityCatalog.ColorOf(activeAbility));
+        GameFeel.Shake(0.10f);
+
         if (!scaleCaptured) CaptureBaseScale();
         hitTargets.Clear();
         trailTimer = 0f;
@@ -411,6 +428,8 @@ public class PlayerAbilities : MonoBehaviour
 
     void EndAbilityControl(float postGraceInvuln = 0.12f)
     {
+        if (abilityFX != null) abilityFX.SetAura(false, Color.white);
+        activeAbility = EnemyAbilityType.None;
         state = AbilityState.None;
         stateTimer = 0f;
         stateDuration = 0f;
@@ -1732,8 +1751,7 @@ public class PlayerAbilities : MonoBehaviour
     static Font GetFont()
     {
         if (cachedFont != null) return cachedFont;
-        cachedFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (cachedFont == null) cachedFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        cachedFont = GameFonts.Heading;
         return cachedFont;
     }
 }

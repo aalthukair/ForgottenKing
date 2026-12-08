@@ -497,6 +497,10 @@ public class GameMenuUI : MonoBehaviour
 
     void StartRunFromFreshScene(bool continueSaved, bool instantTransition = true)
     {
+        // A new game starts the story over, so the arenas are locked again and no
+        // endless badge or portal should survive into it.
+        if (!continueSaved) EndlessMode.ResetAll();
+
         CacheSceneReferences();
         string curScene = SceneManager.GetActiveScene().name;
         bool isStoryScene = string.Equals(curScene, "KingdomTown", StringComparison.OrdinalIgnoreCase) ||
@@ -1129,10 +1133,9 @@ public class GameMenuUI : MonoBehaviour
 
         if (!rebindActive && rebindStatusText != null)
         {
-            rebindStatusText.color = ColTextMuted;
-            rebindStatusText.text = showingControllerTab
-                ? "Click any button to rebind with your controller, or use < / > to cycle bindings."
-                : "Click any key binding to assign a new Keyboard key or Mouse button.";
+            // Idle hint removed: it crowded the bindings list and only restated what the
+            // rows already make obvious. The text still fills in while a rebind is live.
+            rebindStatusText.text = "";
         }
     }
 
@@ -1329,18 +1332,12 @@ public class GameMenuUI : MonoBehaviour
 
     void LoadFontsAndSprites()
     {
-        bodyFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        if (bodyFont == null) bodyFont = Font.CreateDynamicFontFromOSFont("Arial", 28);
+        // Buttons and labels take the caps heading face; the logo and the big end-card
+        // titles take the Display face, which is the one with real lowercase.
+        bodyFont = GameFonts.Heading;
+        if (bodyFont == null) bodyFont = GameFonts.Fallback;
 
-        try
-        {
-            titleFont = Font.CreateDynamicFontFromOSFont(
-                new[] { "Cinzel", "Palatino", "Georgia", "Times New Roman", "Serif", "Arial" }, 64);
-        }
-        catch
-        {
-            titleFont = null;
-        }
+        titleFont = GameFonts.Display;
         if (titleFont == null) titleFont = bodyFont;
 
         spritePanel       = MakeSlicedFrameSprite(32, 3, new Color(1f, 1f, 1f, 1f), new Color(1f, 1f, 1f, 0f));
@@ -1363,7 +1360,11 @@ public class GameMenuUI : MonoBehaviour
         clickClip = ProceduralSFX.CreateClip("UI_Click", SynthChime(0.14f, 520f, 780f, 0.55f));
         backClip  = ProceduralSFX.CreateClip("UI_Back",  SynthTone(0.09f, 420f, 240f, 0.45f));
 
-        AudioClip music = menuMusicClip != null ? menuMusicClip : Resources.Load<AudioClip>("Audio/MenuMusic");
+        // HomeScreen is the authored menu bed; the old Audio/MenuMusic stays as a fallback
+        // so the menu is never silent if the new track is missing.
+        AudioClip music = menuMusicClip;
+        if (music == null) music = Resources.Load<AudioClip>("Audio/Music/HomeScreen");
+        if (music == null) music = Resources.Load<AudioClip>("Audio/MenuMusic");
         if (music != null)
         {
             var musicGO = new GameObject("MenuMusicSource");
@@ -2243,7 +2244,7 @@ public class GameMenuUI : MonoBehaviour
         vlg.spacing = 16f;
 
         // Eyebrow
-        var eyebrow = CreateText("Eyebrow", stackRT, "—  SHADOW ARENA  —", 22, titleFont, TextAnchor.MiddleCenter, ColTextGold, FontStyle.Bold);
+        var eyebrow = CreateText("Eyebrow", stackRT, "—  SHADOW ARENA  —", 22, GameFonts.Heading, TextAnchor.MiddleCenter, ColTextGold, FontStyle.Bold);
         eyebrow.rectTransform.sizeDelta = new Vector2(640f, 34f);
 
         // Main Title
@@ -2885,16 +2886,29 @@ public class GameMenuUI : MonoBehaviour
         var border = CreateBorderOverlay(rt, borderIdle);
 
         int fontSize = height >= 68f ? 28 : 23;
-        mainLabelText = CreateText("Label", rt, label, fontSize, titleFont, TextAnchor.MiddleCenter, txtIdle, FontStyle.Bold);
-        StretchFull(mainLabelText.rectTransform);
+        // Button labels sit well under headline size, where the display face turns to
+        // mush, so they take the heading face instead.
+        // The badge and the label used to share the whole button rect - one centred, one
+        // right-aligned - so a long label ran straight under the badge. They now each own
+        // a slice of the width: the label keeps the left, the badge the right. Whatever
+        // either says, there is no overlap, and both stay inside the button.
+        const float BadgeWidth = 104f;
 
-        // Optional right-aligned badge (e.g. "ROUND 2" on Continue Game)
-        subBadgeText = CreateText("SubBadge", rt, "", 15, bodyFont, TextAnchor.MiddleRight, ColTextGold, FontStyle.Bold);
+        mainLabelText = CreateText("Label", rt, label, fontSize, GameFonts.ForSize(fontSize),
+                                   TextAnchor.MiddleCenter, txtIdle, FontStyle.Bold);
+        var labRT = mainLabelText.rectTransform;
+        labRT.anchorMin = Vector2.zero;
+        labRT.anchorMax = Vector2.one;
+        labRT.offsetMin = new Vector2(14f, 0f);
+        labRT.offsetMax = new Vector2(-BadgeWidth, 0f);
+
+        subBadgeText = CreateText("SubBadge", rt, "", 14, GameFonts.Label, TextAnchor.MiddleRight, ColTextGold, FontStyle.Normal);
         var subRT = subBadgeText.rectTransform;
-        subRT.anchorMin = new Vector2(0f, 0f);
+        subRT.anchorMin = new Vector2(1f, 0f);
         subRT.anchorMax = new Vector2(1f, 1f);
-        subRT.offsetMin = new Vector2(16f, 0f);
-        subRT.offsetMax = new Vector2(-20f, 0f);
+        subRT.pivot = new Vector2(1f, 0.5f);
+        subRT.sizeDelta = new Vector2(BadgeWidth - 16f, 0f);
+        subRT.anchoredPosition = new Vector2(-14f, 0f);
 
         var btn = go.GetComponent<Button>();
         btn.transition = Selectable.Transition.None;
